@@ -101,7 +101,7 @@ static String statusLine() {
 static String helpText() {
   return F(
     "commands: "
-    "text <msg> | mode text|stopwatch|timer|clock | "
+    "text <msg> | mode [text|stopwatch|timer|clock] | "
     "scroll on|off|auto | align left|center|right | font normal|narrow | "
     "speed <ms> | bright <0-15> | "
     "screen on|off|toggle | sleep HH:MM HH:MM [dim]|off | "
@@ -145,11 +145,14 @@ String handle(const String &raw) {
 
   if (verb == "mode") {
     String m = rest; m.toLowerCase();
+    // Bare "mode" queries rather than errors. No "OK" prefix: nothing changed,
+    // so this reads like "build" does, and a caller can use the reply directly.
+    if (m.isEmpty()) return String("mode ") + Display::modeName();
     if      (m == "text")      Display::setMode(MODE_TEXT);
     else if (m == "stopwatch" || m == "sw") Display::setMode(MODE_STOPWATCH);
     else if (m == "clock" || m == "time" || m == "date") Display::setMode(MODE_CLOCK);
     else if (m == "timer") Display::setMode(MODE_TIMER);
-    else return "ERR mode text|stopwatch|timer|clock";
+    else return "ERR mode [text|stopwatch|timer|clock]";
     return String("OK mode ") + Display::modeName();
   }
 
