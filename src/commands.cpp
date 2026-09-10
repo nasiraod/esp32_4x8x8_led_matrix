@@ -381,7 +381,9 @@ String handle(const String &raw) {
                (unsigned long)getXtalFrequencyMhz(),
                (unsigned long)ESP.getFreeHeap(),
                Ble::active() ? "on" : "off");
-      return String(b);
+      String out(b);
+      if (Ble::active()) out += " bleaddr=" + Ble::address() + " blename=" BLE_DEVICE_NAME;
+      return out;
     }
 
     if (sub == "cpu") {

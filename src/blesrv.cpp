@@ -8,6 +8,7 @@ bool start(bool) { return false; }
 void tick() {}
 bool connected() { return false; }
 bool active() { return false; }
+String address() { return String("n/a"); }
 }  // namespace Ble
 #else
 
@@ -118,13 +119,23 @@ bool start(bool disableModemSleep) {
 
   NimBLEAdvertising *adv = NimBLEDevice::getAdvertising();
   adv->addServiceUUID(BLE_SERVICE_UUID);
+  // setName() is required. NimBLEDevice::init() only sets the GAP device
+  // name; NimBLE 2.x does NOT copy it into the advertising payload, so
+  // without this the panel advertises unnamed and most scanner apps either
+  // hide it or bury it among the other unnamed devices.
+  //
+  // Budget is 31 bytes: flags 3 + 128-bit service UUID 18 + "LEDPanel" 10 =
+  // 31 exactly. Scan response stays enabled so a longer name can spill into
+  // it rather than being silently dropped.
+  adv->setName(BLE_DEVICE_NAME);
   adv->enableScanResponse(true);
   adv->start();
 
   g_active = true;
   Serial.print(F("advertising as '"));
   Serial.print(BLE_DEVICE_NAME);
-  Serial.println(F("'"));
+  Serial.print(F("' addr="));
+  Serial.println(NimBLEDevice::getAddress().toString().c_str());
 
   // The hypothesis under test: BT modem sleep switches the CPU clock at
   // runtime, and errata CPU-3.5 says rev-0 silicon crashes on some of those
@@ -134,6 +145,11 @@ bool start(bool disableModemSleep) {
     Serial.printf("[ble] esp_bt_sleep_disable -> %d (0=OK)\n", (int)e);
   }
   return true;
+}
+
+String address() {
+  if (!g_active) return String("n/a");
+  return String(NimBLEDevice::getAddress().toString().c_str());
 }
 
 void tick() {

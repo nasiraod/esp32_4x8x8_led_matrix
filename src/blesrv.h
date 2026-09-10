@@ -14,10 +14,11 @@
 
 namespace Ble {
 
-void begin();          // deferred: does NOT start the stack (see diag ble on)
-bool start(bool disableModemSleep);   // actually brings BLE up, on demand
-void tick();
-bool connected();
-bool active();     // true once the stack has actually started
+void   begin();                        // starts BLE unless BLE_AUTOSTART is 0
+bool   start(bool disableModemSleep);  // bring BLE up on demand
+void   tick();
+bool   connected();
+bool   active();                       // true once the stack has started
+String address();                      // advertised address, read from the stack
 
 }  // namespace Ble
