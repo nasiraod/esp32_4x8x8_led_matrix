@@ -68,6 +68,12 @@
 // far and we roll back to the previous slot.
 #define OTA_TRUST_MS            30000UL
 
+// Boot attempts a freshly OTA'd image gets before it is rolled back. Not 1:
+// the rev-0 board hangs on roughly 24% of boots (4 of 17 measured) and comes
+// back on the retry, so a single watchdog reset is not evidence of a bad
+// image. Three attempts still bounds a genuinely broken image.
+#define OTA_BOOT_TRIES 3
+
 
 // Default POSIX timezone: Eastern (Toronto). Change at runtime with `tz <spec>`.
 #define DEFAULT_TZ              "EST5EDT,M3.2.0,M11.1.0"

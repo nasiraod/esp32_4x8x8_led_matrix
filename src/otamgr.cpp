@@ -5,6 +5,7 @@
 #include <ArduinoOTA.h>
 #include <Preferences.h>
 #include <esp_ota_ops.h>
+#include <esp_partition.h>
 #include <esp_system.h>
 #include "esp_task_wdt.h"
 
@@ -37,8 +38,27 @@ static void showPct(unsigned pct) {
 }
 
 // A freshly written image is not trusted until it has run for OTA_TRUST_MS.
-// The marker is set before rebooting into it.
-static void armPending() { prefs.putUChar("pending", 1); }
+// The marker is set before rebooting into it, along with the label of the
+// partition it went into and a boot-attempt counter.
+//
+// Recording the label matters: without it, rollback used
+// esp_ota_get_next_update_partition() blindly, which always points at the
+// opposite slot to whatever is running - so if anything had already sent us
+// back to the old image, it would send us forward into the crashed one.
+static void armPending() {
+  const esp_partition_t *next = esp_ota_get_next_update_partition(NULL);
+  prefs.putUChar("pending", 1);
+  prefs.putUChar("tries", 0);
+  prefs.putString("pendlbl", next ? next->label : "");
+}
+
+static void clearPending(const char *why) {
+  if (!prefs.getUChar("pending", 0)) return;
+  prefs.putUChar("pending", 0);
+  prefs.putUChar("tries", 0);
+  prefs.remove("pendlbl");
+  if (why) Serial.printf("[ota] %s\n", why);
+}
 
 // Boot-time rollback. If the marker is still set, the previous boot never
 // reached the trust point.
@@ -47,6 +67,38 @@ static void armPending() { prefs.putUChar("pending", 1); }
 // power-cycling the panel 10s after a good update should not trigger it.
 static void rollbackIfNeeded() {
   if (!prefs.getUChar("pending", 0)) return;
+
+  // Only judge the image we actually booted into. If we are running anything
+  // other than the slot the update went to, the pending image is not what is
+  // executing and rolling "back" would mean jumping into it.
+  const esp_partition_t *run = esp_ota_get_running_partition();
+  const String pend = prefs.getString("pendlbl", "");
+  if (run && pend.length() && pend != run->label) {
+    // The bootloader reverted the new image on its own. That happens when the
+    // image hung before initArduino() could mark it valid - so it stayed in
+    // PENDING_VERIFY and the bootloader chose the old slot on the next boot.
+    //
+    // On this rev-0 board that is a ~24% transient (4 hangs in 17 measured
+    // boots), not evidence of a bad image, so give it another go rather than
+    // discarding a perfectly good upload. esp_ota_set_boot_partition() writes
+    // a fresh ota_select entry in the NEW state, which clears the ABORTED
+    // marking the bootloader left behind.
+    const uint8_t tries = prefs.getUChar("tries", 0) + 1;
+    if (tries < OTA_BOOT_TRIES) {
+      const esp_partition_t *want = esp_partition_find_first(
+          ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, pend.c_str());
+      if (want && esp_ota_set_boot_partition(want) == ESP_OK) {
+        prefs.putUChar("tries", tries);
+        Serial.printf("[ota] bootloader reverted the new image - retry %u of %u\n",
+                      (unsigned)tries, (unsigned)OTA_BOOT_TRIES);
+        Serial.flush();
+        delay(200);
+        ESP.restart();
+      }
+    }
+    clearPending("new image failed every boot attempt - keeping the old one");
+    return;
+  }
 
   const esp_reset_reason_t r = esp_reset_reason();
   const bool crashed = (r == ESP_RST_PANIC) || (r == ESP_RST_INT_WDT) ||
@@ -58,17 +110,28 @@ static void rollbackIfNeeded() {
     return;                                     // stay pending, keep counting
   }
 
+  // Not every crash means a bad image. This panel's rev-0 board hangs on
+  // roughly 24% of boots (4 of 17 measured) and comes back on the retry, so
+  // condemning an image after one watchdog reset rejected good firmware about
+  // one upload in four. Give it OTA_BOOT_TRIES attempts before giving up.
+  const uint8_t tries = prefs.getUChar("tries", 0) + 1;
+  if (tries < OTA_BOOT_TRIES) {
+    prefs.putUChar("tries", tries);
+    Serial.printf("[ota] boot %u of %u failed (reason=%d) - retrying this image\n",
+                  (unsigned)tries, (unsigned)OTA_BOOT_TRIES, (int)r);
+    return;                                     // carry on booting; if it hangs
+  }                                             // again we land back here
+
   const esp_partition_t *other = esp_ota_get_next_update_partition(NULL);
   if (other && esp_ota_set_boot_partition(other) == ESP_OK) {
-    prefs.putUChar("pending", 0);
-    Serial.printf("[ota] new image crashed (reason=%d) - rolling back to %s\n",
-                  (int)r, other->label);
+    clearPending(NULL);
+    Serial.printf("[ota] image failed %u boots (reason=%d) - rolling back to %s\n",
+                  (unsigned)tries, (int)r, other->label);
     Serial.flush();
     delay(200);
     ESP.restart();
   } else {
-    prefs.putUChar("pending", 0);               // nothing valid to go back to
-    Serial.println(F("[ota] crash after update, but no valid previous image"));
+    clearPending("crash after update, but no valid previous image");
   }
 }
 
@@ -150,10 +213,11 @@ void tick() {
   // Survived long enough: clear the marker and cancel any bootloader rollback.
   if (!g_trusted && (millis() - g_bootAt) > OTA_TRUST_MS) {
     g_trusted = true;
-    if (prefs.getUChar("pending", 0)) {
-      prefs.putUChar("pending", 0);
-      Serial.println(F("[ota] image survived - marked good"));
-    }
+    clearPending("image survived - marked good");
+    // Redundant in practice: the Arduino core marks a PENDING_VERIFY image
+    // valid during initArduino(), because the weak verifyRollbackLater()
+    // returns false. Kept so this still does the right thing if that hook is
+    // ever overridden. It does NOT touch the task watchdog.
     esp_ota_mark_app_valid_cancel_rollback();
   }
 }

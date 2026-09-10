@@ -416,6 +416,16 @@ String handle(const String &raw) {
       return String(b);
     }
 
+    // Deliberate task-watchdog reset, to exercise the OTA boot-retry path.
+    // Blocks the loop until the TWDT panics, which reboots with reason 6
+    // (ESP_RST_TASK_WDT) - a genuine "crashed" reason, unlike `reboot`, which
+    // is ESP_RST_SW and is deliberately treated as harmless.
+    if (sub == "crash") {
+      Serial.println(F("[diag] blocking the loop until the task watchdog fires"));
+      Serial.flush();
+      for (;;) { }
+    }
+
     if (sub == "ble") {
       if (arg == "on" || arg == "nosleep") {
         if (Ble::active()) return "ERR ble already up";
@@ -430,7 +440,7 @@ String handle(const String &raw) {
       return "ERR diag ble on|nosleep";
     }
 
-    return "ERR diag chip|cpu <mhz>|ble on|nosleep";
+    return "ERR diag chip|cpu <mhz> [force]|ble on|nosleep|crash";
   }
 
   if (verb == "reboot") {
