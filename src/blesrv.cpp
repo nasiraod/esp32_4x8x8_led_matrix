@@ -66,11 +66,33 @@ class RxCB : public NimBLECharacteristicCallbacks {
 // a hang is always one power cycle away from a healthy board, because
 // nothing here is persisted.
 void begin() {
-  Serial.println(F("[ble] deferred - use 'diag ble on' to start"));
+#if BLE_AUTOSTART
+  start(false);          // start() forces modem sleep off on rev-0 silicon
+#else
+  Serial.println(F("[ble] autostart off - use 'diag ble on' to start"));
+#endif
 }
 
 bool start(bool disableModemSleep) {
   if (g_active) return false;
+
+  // BT modem sleep is switched OFF by default here, and that is the single
+  // thing that makes BLE usable on rev-0 silicon.
+  //
+  // Errata [CPU-3.5] - v0.0 only, fixed in v1.0 - hard-hangs the CPU on a
+  // direct clock frequency switch. Modem sleep (mode ORIG, LPCLK = main XTAL)
+  // drops to the low-power clock between BLE events and back again, so while
+  // advertising it performs many such switches per second. Measured on the
+  // rev-0 board, WiFi + BLE together:
+  //
+  //     modem sleep on   died after 109s, then 82s (TG1WDT, stuck in Net::tick)
+  //     modem sleep off  756s, 0 resets, 0 stalls, heap drift 1KB
+  //
+  // WiFi never provoked it because netmgr.cpp already calls
+  // WiFi.setSleep(false) - the same workaround, applied to the other radio.
+  // The cost is idle current, which does not matter on a mains-powered panel.
+  const int rev = ESP.getChipRevision();
+  if (rev < 1) disableModemSleep = true;
   rxMux = xSemaphoreCreateMutex();
 
   Serial.print(F("[ble] init... "));

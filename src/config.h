@@ -45,6 +45,13 @@
 #define ENABLE_BLE 1
 #endif
 
+// Start BLE from setup(). Set to 0 to bring it up on demand with
+// "diag ble on" instead - useful when bisecting a stack that might wedge
+// during boot, since a hang in setup() takes OTA down with it.
+#ifndef BLE_AUTOSTART
+#define BLE_AUTOSTART 1
+#endif
+
 #define BLE_DEVICE_NAME         "LEDPanel"
 #define BLE_SERVICE_UUID        "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
 #define BLE_CHAR_RX_UUID        "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"
