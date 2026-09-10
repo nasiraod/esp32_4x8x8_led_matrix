@@ -102,6 +102,7 @@ static String helpText() {
   return F(
     "commands: "
     "text <msg> | mode [text|stopwatch|timer|clock] | "
+    "ble [on|off] | "
     "scroll on|off|auto | align left|center|right | font normal|narrow | "
     "speed <ms> | bright <0-15> | "
     "screen on|off|toggle | sleep HH:MM HH:MM [dim]|off | "
@@ -444,6 +445,30 @@ String handle(const String &raw) {
     }
 
     return "ERR diag chip|cpu <mhz> [force]|ble on|nosleep|crash";
+  }
+
+  // Reports what a phone would need to find the panel, and toggles the advert.
+  // "off" stops broadcasting only; the stack stays up and any open connection
+  // survives. See blesrv.cpp for why this is not a full deinit.
+  if (verb == "ble") {
+    String v = rest; v.toLowerCase();
+
+    if (v == "on" || v == "off") {
+      if (!Ble::active()) return "ERR ble is not running on this build";
+      if (!Ble::setAdvertising(v == "on"))
+        return String("ERR could not turn advertising ") + v;
+    } else if (!v.isEmpty()) {
+      return "ERR ble [on|off]";
+    }
+
+    if (!Ble::active()) return "ble off (not built in)";
+
+    String out = "ble ";
+    out += Ble::connected() ? "connected" : (Ble::advertising() ? "advertising" : "idle");
+    out += " name=";  out += BLE_DEVICE_NAME;
+    out += " addr=";  out += Ble::address();
+    out += " uuid=";  out += BLE_SERVICE_UUID;
+    return out;
   }
 
   if (verb == "reboot") {

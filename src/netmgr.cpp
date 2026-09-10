@@ -7,6 +7,7 @@
 #include <Update.h>
 #include "otamgr.h"
 #include "sleepsched.h"
+#include "blesrv.h"
 #include "buildinfo.h"
 #include <WiFi.h>
 #include <WebServer.h>
@@ -184,6 +185,20 @@ static void handleApiStatus() {
   j += ",\"wifi\":\"";    j += stateName();
   j += "\",\"ip\":\"";    j += ip();
   j += "\",\"ssid\":\"";  j += (g_ssid.isEmpty() ? String("(none)") : g_ssid);
+  // These six were read by the control page but never sent, so Clock style,
+  // Clock digits, Text font, Orientation and Screen never highlighted the
+  // active option and the sleep card rendered "schedule: undefined".
+  j += "\",\"clock\":\"";     j += Display::clockStyleName();
+  j += "\",\"clockfont\":\""; j += Display::clockFontName();
+  j += "\",\"font\":\"";      j += Display::textFontName();
+  j += "\",\"flip\":\"";      j += Display::flip() ? "on" : "off";
+  j += "\",\"screen\":\"";    j += Display::screen() ? "on" : "off";
+  j += "\",\"sleep\":\"";     j += Sleep::describe();
+  j += "\",\"ble\":\"";       j += Ble::active()
+         ? (Ble::connected() ? "connected" : (Ble::advertising() ? "advertising" : "idle"))
+         : "off";
+  j += "\",\"blename\":\"";   j += BLE_DEVICE_NAME;
+  j += "\",\"bleaddr\":\"";   j += Ble::address();
   j += "\",\"build\":\"";  j += buildId();
   j += "\"}";
   server.send(200, "application/json", j);

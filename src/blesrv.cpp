@@ -9,6 +9,8 @@ void tick() {}
 bool connected() { return false; }
 bool active() { return false; }
 String address() { return String("n/a"); }
+bool advertising() { return false; }
+bool setAdvertising(bool) { return false; }
 }  // namespace Ble
 #else
 
@@ -153,6 +155,26 @@ bool start(bool disableModemSleep) {
 String address() {
   if (!g_active) return String("n/a");
   return String(NimBLEDevice::getAddress().toString().c_str());
+}
+
+bool advertising() {
+  if (!g_active) return false;
+  NimBLEAdvertising *adv = NimBLEDevice::getAdvertising();
+  return adv && adv->isAdvertising();
+}
+
+// Start/stop advertising only - the controller stays initialised.
+//
+// Deliberately NOT a full NimBLEDevice::deinit(): tearing the stack down and
+// bringing it back up is exactly the kind of thing that used to wedge this
+// board, and none of that path is tested here. Stopping the advert hides the
+// panel from scanners and drops nothing that is already connected, which is
+// what "off" is actually wanted for.
+bool setAdvertising(bool on) {
+  if (!g_active) return false;
+  NimBLEAdvertising *adv = NimBLEDevice::getAdvertising();
+  if (!adv) return false;
+  return on ? adv->start() : adv->stop();
 }
 
 void tick() {

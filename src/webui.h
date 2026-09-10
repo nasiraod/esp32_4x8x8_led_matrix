@@ -41,6 +41,12 @@ button.on{background:var(--acc);color:#04231a;border-color:var(--acc);font-weigh
 .lbl:first-of-type{margin-top:0}
 input[type=range]{width:100%;accent-color:var(--acc)}
 a{color:var(--acc);text-decoration:none}
+.now{font-size:1.05rem;font-weight:600;color:var(--acc);margin:0 0 10px}
+.now .q{color:var(--mut);font-weight:400;font-size:.78rem;display:block;margin-top:2px;
+word-break:break-all}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px;
+vertical-align:middle;background:var(--mut)}
+.dot.ok{background:var(--acc)}.dot.no{background:#5b616b}
 </style></head><body>
 <h1>LED Panel</h1><div class="s" id="st">connecting&hellip;</div>
 
@@ -55,7 +61,9 @@ a{color:var(--acc);text-decoration:none}
 <button class="p" onclick="send()">Send</button>
 <button onclick="cmd('text  ')">Clear</button></div></div>
 
-<div class="card"><h2>Mode</h2><div class="row" id="mode">
+<div class="card"><h2>Mode</h2>
+<div class="now" id="modenow">&mdash;</div>
+<div class="row" id="mode">
 <button data-m="text" onclick="cmd('mode text')">Text</button>
 <button data-m="stopwatch" onclick="cmd('mode stopwatch')">Stopwatch</button>
 <button data-m="timer" onclick="cmd('mode timer')">Timer</button>
@@ -117,6 +125,15 @@ a{color:var(--acc);text-decoration:none}
  onchange="cmd('speed '+this.value)">
 </div>
 
+<div class="card"><h2>Bluetooth</h2>
+<div class="now" id="blenow"><span class="dot"></span>&mdash;
+<span class="q" id="bleq">&nbsp;</span></div>
+<div class="row" id="bleadv">
+<button data-b="on" onclick="cmd('ble on')">Advertise</button>
+<button data-b="off" onclick="cmd('ble off')">Hide</button></div>
+<div class="s" style="margin-top:8px">Nordic UART service &mdash; pair with nRF Connect
+or any BLE terminal, then send the same commands.</div></div>
+
 <div class="card"><h2>Network</h2><div class="s" id="net">-</div>
 <a href="/wifi">Wi-Fi settings &rarr;</a></div>
 
@@ -159,6 +176,14 @@ function seg(box,attr,val){var k=$(box).children;
 function refresh(){return fetch('/api/status').then(function(r){return r.json()})
  .then(function(j){
   $('st').textContent=j.mode+' · '+j.wifi+' · '+j.ip;
+  $('modenow').textContent=j.mode;
+  var b=j.ble||'off', lbl={connected:'Connected',advertising:'Advertising',
+    idle:'Idle (not advertising)',off:'Off'}[b]||b;
+  $('blenow').innerHTML='<span class="dot'+(b==='connected'||b==='advertising'?' ok':' no')+
+    '"></span>'+lbl+'<span class="q" id="bleq"></span>';
+  $('bleq').textContent=(b==='off')?'not running on this build'
+    :(j.blename+'  ·  '+j.bleaddr);
+  seg('bleadv','data-b',b==='connected'||b==='advertising'?'on':'off');
   $('net').textContent='SSID '+j.ssid+' · '+j.ip+' · '+j.cols+' cols';
   $('slp').textContent='schedule: '+j.sleep;
   $('tmr').textContent='timer: '+j.timer;

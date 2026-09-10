@@ -20,5 +20,7 @@ void   tick();
 bool   connected();
 bool   active();                       // true once the stack has started
 String address();                      // advertised address, read from the stack
+bool   advertising();                  // currently broadcasting?
+bool   setAdvertising(bool on);        // start/stop advertising (stack stays up)
 
 }  // namespace Ble
