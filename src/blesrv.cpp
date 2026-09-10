@@ -84,10 +84,13 @@ bool start(bool disableModemSleep) {
   // direct clock frequency switch. Modem sleep (mode ORIG, LPCLK = main XTAL)
   // drops to the low-power clock between BLE events and back again, so while
   // advertising it performs many such switches per second. Measured on the
-  // rev-0 board, WiFi + BLE together:
+  // rev-0 board at the stock 240 MHz, WiFi + BLE together, panel attached:
   //
   //     modem sleep on   died after 109s, then 82s (TG1WDT, stuck in Net::tick)
-  //     modem sleep off  756s, 0 resets, 0 stalls, heap drift 1KB
+  //     modem sleep off  1094s, 0 resets, 0 stalls, incl. real BLE connections
+  //
+  // This is the ONLY rev-0 accommodation in the tree: the clock stays at the
+  // stock 240 MHz, so one binary serves both boards.
   //
   // WiFi never provoked it because netmgr.cpp already calls
   // WiFi.setSleep(false) - the same workaround, applied to the other radio.

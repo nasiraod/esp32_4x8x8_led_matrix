@@ -387,9 +387,17 @@ String handle(const String &raw) {
     }
 
     if (sub == "cpu") {
-      const uint32_t want = arg.toInt();
+      String freq, force; splitRaw(arg, freq, force);
+      const uint32_t want = freq.toInt();
       if (want != 80 && want != 160 && want != 240)
-        return "ERR diag cpu 80|160|240";
+        return "ERR diag cpu 80|160|240 [force]";
+      // Errata CPU-3.5: on revision v0.0 a direct downward switch from 240MHz
+      // hard-hangs the CPU - no serial, no ping, no watchdog recovery, so the
+      // board needs a physical EN press. Measured, not theoretical. Keep the
+      // probe available, but do not let it fire by accident.
+      if (ESP.getChipRevision() < 1 && want < 240 && force != "force")
+        return "ERR rev-0 silicon: this WILL hard-hang the board (errata "
+               "CPU-3.5) and need a physical reset. Add 'force' if intended.";
       // Announce BEFORE the switch and drain the FIFO: if the crash is real,
       // this line is the last thing that ever comes out.
       Serial.printf("[diag] cpu %lu -> %lu MHz (apb %lu) ...\n",
