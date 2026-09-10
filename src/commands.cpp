@@ -5,6 +5,7 @@
 #include "sleepsched.h"
 #include "icons.h"
 #include "buildinfo.h"
+#include <esp_chip_info.h>
 #include "blesrv.h"
 
 namespace Cmd {
@@ -351,6 +352,76 @@ String handle(const String &raw) {
   }
 
 
+
+
+  // -------------------------------------------------------------------------
+  // Errata probe. Temporary - branch ble-errata-test only.
+  //
+  // Testing [CPU-3.5] "The CPU Crashes When the Clock Frequency Switches",
+  // which affects ESP32 revision v0.0 ONLY and is fixed in v1.0. PlatformIO
+  // builds this board at f_cpu=240MHz, and Arduino's setCpuFrequencyMhz()
+  // uses rtc_clk_cpu_freq_set_config_fast(), which moves the PLL divider
+  // straight from 240 to 160 with no intermediate step.
+  //
+  // Note APB stays at 80MHz for any CPU >= 80MHz, so this switch should NOT
+  // disturb the UART. If serial garbles or dies here, that is the erratum.
+  // -------------------------------------------------------------------------
+  if (verb == "diag") {
+    String sub, arg; splitRaw(rest, sub, arg); sub.toLowerCase(); arg.toLowerCase();
+
+    if (sub.isEmpty() || sub == "chip") {
+      esp_chip_info_t ci; esp_chip_info(&ci);
+      char b[200];
+      snprintf(b, sizeof(b),
+               "chip=ESP32 rev=%d cores=%d cpu=%luMHz apb=%luHz xtal=%luMHz "
+               "heap=%lu ble=%s",
+               (int)ci.revision, (int)ci.cores,
+               (unsigned long)getCpuFrequencyMhz(),
+               (unsigned long)getApbFrequency(),
+               (unsigned long)getXtalFrequencyMhz(),
+               (unsigned long)ESP.getFreeHeap(),
+               Ble::active() ? "on" : "off");
+      return String(b);
+    }
+
+    if (sub == "cpu") {
+      const uint32_t want = arg.toInt();
+      if (want != 80 && want != 160 && want != 240)
+        return "ERR diag cpu 80|160|240";
+      // Announce BEFORE the switch and drain the FIFO: if the crash is real,
+      // this line is the last thing that ever comes out.
+      Serial.printf("[diag] cpu %lu -> %lu MHz (apb %lu) ...\n",
+                    (unsigned long)getCpuFrequencyMhz(), (unsigned long)want,
+                    (unsigned long)getApbFrequency());
+      Serial.flush();
+      const bool ok = setCpuFrequencyMhz(want);
+      Serial.printf("[diag] survived: cpu=%lu apb=%lu ok=%d\n",
+                    (unsigned long)getCpuFrequencyMhz(),
+                    (unsigned long)getApbFrequency(), (int)ok);
+      Serial.flush();
+      char b[96];
+      snprintf(b, sizeof(b), "OK cpu=%luMHz apb=%luHz ok=%d",
+               (unsigned long)getCpuFrequencyMhz(),
+               (unsigned long)getApbFrequency(), (int)ok);
+      return String(b);
+    }
+
+    if (sub == "ble") {
+      if (arg == "on" || arg == "nosleep") {
+        if (Ble::active()) return "ERR ble already up";
+        const bool noSleep = (arg == "nosleep");
+        Serial.printf("[diag] starting BLE, modem sleep %s ...\n",
+                      noSleep ? "DISABLED" : "enabled (default)");
+        Serial.flush();
+        if (!Ble::start(noSleep)) return "ERR ble start failed";
+        return noSleep ? "OK ble up, modem sleep disabled"
+                       : "OK ble up, modem sleep at default";
+      }
+      return "ERR diag ble on|nosleep";
+    }
+
+    return "ERR diag chip|cpu <mhz>|ble on|nosleep";
+  }
 
   if (verb == "reboot") {
     ESP.restart();

@@ -14,7 +14,8 @@
 
 namespace Ble {
 
-void begin();
+void begin();          // deferred: does NOT start the stack (see diag ble on)
+bool start(bool disableModemSleep);   // actually brings BLE up, on demand
 void tick();
 bool connected();
 bool active();     // true once the stack has actually started

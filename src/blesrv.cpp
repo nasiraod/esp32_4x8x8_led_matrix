@@ -4,6 +4,7 @@
 #if !ENABLE_BLE
 namespace Ble {
 void begin() {}
+bool start(bool) { return false; }
 void tick() {}
 bool connected() { return false; }
 bool active() { return false; }
@@ -12,6 +13,7 @@ bool active() { return false; }
 
 #include "commands.h"
 #include <NimBLEDevice.h>
+#include <esp_bt.h>
 
 namespace Ble {
 
@@ -58,7 +60,17 @@ class RxCB : public NimBLECharacteristicCallbacks {
   }
 };
 
+// Deferred on purpose. BLE hung rev-0 silicon within seconds, and a stack
+// that wedges during setup() takes OTA down with it - leaving only the
+// BOOT/EN button dance to recover. Starting it from a command instead means
+// a hang is always one power cycle away from a healthy board, because
+// nothing here is persisted.
 void begin() {
+  Serial.println(F("[ble] deferred - use 'diag ble on' to start"));
+}
+
+bool start(bool disableModemSleep) {
+  if (g_active) return false;
   rxMux = xSemaphoreCreateMutex();
 
   Serial.print(F("[ble] init... "));
@@ -91,6 +103,15 @@ void begin() {
   Serial.print(F("advertising as '"));
   Serial.print(BLE_DEVICE_NAME);
   Serial.println(F("'"));
+
+  // The hypothesis under test: BT modem sleep switches the CPU clock at
+  // runtime, and errata CPU-3.5 says rev-0 silicon crashes on some of those
+  // switches. Disabling it removes the switching without removing BLE.
+  if (disableModemSleep) {
+    const esp_err_t e = esp_bt_sleep_disable();
+    Serial.printf("[ble] esp_bt_sleep_disable -> %d (0=OK)\n", (int)e);
+  }
+  return true;
 }
 
 void tick() {
