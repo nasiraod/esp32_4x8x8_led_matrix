@@ -1,0 +1,134 @@
+#include "blesrv.h"
+#include "config.h"
+
+#if !ENABLE_BLE
+namespace Ble {
+void begin() {}
+void tick() {}
+bool connected() { return false; }
+bool active() { return false; }
+}  // namespace Ble
+#else
+
+#include "commands.h"
+#include <NimBLEDevice.h>
+
+namespace Ble {
+
+static NimBLECharacteristic *txChar       = nullptr;
+static NimBLEServer         *srv          = nullptr;
+static volatile bool         g_connected  = false;
+static volatile bool         g_restartAdv = false;
+static bool                  g_active     = false;
+
+// Writes arrive on the NimBLE host task, not loop(). Buffer them and run the
+// parser from tick() on the main task, so the display is only ever touched from
+// one context.
+//
+// A fixed buffer under a mutex, never a String under a portMUX spinlock: a
+// spinlock disables interrupts and String growth can malloc, which must not
+// happen in that state.
+static char              rxBuf[512];
+static size_t            rxLen = 0;
+static SemaphoreHandle_t rxMux = nullptr;
+
+class ServerCB : public NimBLEServerCallbacks {
+  void onConnect(NimBLEServer *, NimBLEConnInfo &) override {
+    g_connected = true;
+  }
+  void onDisconnect(NimBLEServer *, NimBLEConnInfo &, int) override {
+    g_connected  = false;
+    g_restartAdv = true;
+  }
+};
+
+class RxCB : public NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic *c, NimBLEConnInfo &) override {
+    const NimBLEAttValue v = c->getValue();   // getAttVal() is protected in 2.x
+    if (v.length() == 0 || rxMux == nullptr) return;
+    if (xSemaphoreTake(rxMux, pdMS_TO_TICKS(20)) != pdTRUE) return;
+    size_t n = v.length();
+    if (rxLen + n > sizeof(rxBuf) - 1) n = sizeof(rxBuf) - 1 - rxLen;
+    if (n) {
+      memcpy(rxBuf + rxLen, v.c_str(), n);
+      rxLen += n;
+      rxBuf[rxLen] = 0;
+    }
+    xSemaphoreGive(rxMux);
+  }
+};
+
+void begin() {
+  rxMux = xSemaphoreCreateMutex();
+
+  Serial.print(F("[ble] init... "));
+  Serial.flush();                       // get this out BEFORE the stack starts,
+                                        // in case init is what wedges things
+  NimBLEDevice::init(BLE_DEVICE_NAME);
+  NimBLEDevice::setPower(3);            // modest TX power; range is a room
+
+  srv = NimBLEDevice::createServer();
+  srv->setCallbacks(new ServerCB());
+
+  NimBLEService *svc = srv->createService(BLE_SERVICE_UUID);
+
+  // NimBLE creates the CCCD for NOTIFY automatically - no explicit 2902.
+  txChar = svc->createCharacteristic(BLE_CHAR_TX_UUID, NIMBLE_PROPERTY::NOTIFY);
+
+  NimBLECharacteristic *rx = svc->createCharacteristic(
+      BLE_CHAR_RX_UUID, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
+  rx->setCallbacks(new RxCB());
+
+  // NimBLE 2.x starts services with the server; svc->start() is a deprecated
+  // no-op and is deliberately omitted.
+
+  NimBLEAdvertising *adv = NimBLEDevice::getAdvertising();
+  adv->addServiceUUID(BLE_SERVICE_UUID);
+  adv->enableScanResponse(true);
+  adv->start();
+
+  g_active = true;
+  Serial.print(F("advertising as '"));
+  Serial.print(BLE_DEVICE_NAME);
+  Serial.println(F("'"));
+}
+
+void tick() {
+  if (!g_active) return;
+
+  if (g_restartAdv) {
+    g_restartAdv = false;
+    NimBLEDevice::getAdvertising()->start();
+  }
+
+  String in;
+  if (rxLen && rxMux && xSemaphoreTake(rxMux, pdMS_TO_TICKS(20)) == pdTRUE) {
+    in       = String(rxBuf);          // allocation happens on the main task
+    rxLen    = 0;
+    rxBuf[0] = 0;
+    xSemaphoreGive(rxMux);
+  }
+  if (in.isEmpty()) return;
+
+  // Terminal apps may or may not append a newline; treat each write as a
+  // command, splitting on newlines where present.
+  int start = 0;
+  while (start < (int)in.length()) {
+    int    nl   = in.indexOf('\n', start);
+    String line = (nl < 0) ? in.substring(start) : in.substring(start, nl);
+    line.trim();
+    if (line.length()) {
+      const String reply = Cmd::handle(line);
+      if (reply.length() && txChar && g_connected)
+        txChar->notify((const uint8_t *)reply.c_str(), reply.length());
+    }
+    if (nl < 0) break;
+    start = nl + 1;
+  }
+}
+
+bool connected() { return g_connected; }
+bool active()    { return g_active; }
+
+}  // namespace Ble
+#endif  // ENABLE_BLE

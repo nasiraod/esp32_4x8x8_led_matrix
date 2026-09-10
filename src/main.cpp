@@ -9,6 +9,9 @@
 #include "otamgr.h"
 #include "sleepsched.h"
 #include "buildinfo.h"
+#include "blesrv.h"
+
+#define LF "\n"
 
 // ---------------------------------------------------------------------------
 // 4x MAX7219 panel on an ESP32, controlled over TCP and USB serial.
@@ -50,7 +53,8 @@ static const char *stageName(uint32_t s) {
     case 3:  return "Display::tick";
     case 4:  return "Ota::tick";
     case 5:  return "Sleep::tick";
-    case 6:  return "serial-read";
+    case 6:  return "Ble::tick";
+    case 7:  return "serial-read";
     default: return "(none)";
   }
 }
@@ -127,6 +131,7 @@ void setup() {
   Tcp::begin();
   Ota::begin();     // rollback check; ArduinoOTA starts once WiFi is up
   Sleep::begin();   // load the saved off/dim schedule
+  Ble::begin();     // retry on rev 3 silicon - see config.h
 
   Serial.printf("TCP port %d. Type 'help'.\n", TCP_PORT);
 }
@@ -141,10 +146,11 @@ void loop() {
 
   if ((int32_t)(millis() - nextBeat) >= 0) {
     nextBeat = millis() + 2000;
-    Serial.printf("[hb] up=%lus heap=%u apb=%u wifi=%s loops/s=%lu worst=%luus\n",
+    Serial.printf("[hb] up=%lus heap=%u apb=%u wifi=%s ble=%s loops/s=%lu worst=%luus" LF,
                   (unsigned long)(millis() / 1000),
                   (unsigned)ESP.getFreeHeap(), (unsigned)getApbFrequency(),
                   Net::stateName(),
+                  Ble::active() ? (Ble::connected() ? "conn" : "adv") : "off",
                   (unsigned long)(loopsThisWindow / 2),
                   (unsigned long)worstUs);
     loopsThisWindow = 0;
@@ -164,7 +170,8 @@ void loop() {
   stage(3); Display::tick();
   stage(4); Ota::tick();
   stage(5); Sleep::tick();
-  stage(6);
+  stage(6); Ble::tick();
+  stage(7);
 
   while (Serial.available()) {
     const char c = (char)Serial.read();

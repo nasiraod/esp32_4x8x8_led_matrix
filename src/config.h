@@ -33,6 +33,23 @@
 
 #define NVS_NAMESPACE           "ledpanel"
 
+// ---------------------------------------------------------------------------
+// BLE control surface (Nordic UART Service).
+//
+// BLE was previously removed: on the old ESP32-D0WDQ6 rev 0 board it hung the
+// system at startup and shifted the UART baud by exactly 26/40 - with or
+// without WiFi. This is a retry on ESP32-D0WD-V3 rev 3 silicon to see whether
+// that was a board fault. Set ENABLE_BLE to 0 to build it out entirely.
+// ---------------------------------------------------------------------------
+#ifndef ENABLE_BLE
+#define ENABLE_BLE 1
+#endif
+
+#define BLE_DEVICE_NAME         "LEDPanel"
+#define BLE_SERVICE_UUID        "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
+#define BLE_CHAR_RX_UUID        "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"
+#define BLE_CHAR_TX_UUID        "6E400003-B5A3-F393-E0A9-E50E24DCCA9E"
+
 // Over-the-air updates. Used for BOTH the ArduinoOTA push (pio run -t ota) and
 // HTTP basic auth on the web /update form - keep them in step, and change this
 // from the default before putting the panel on a network you do not control.

@@ -5,6 +5,7 @@
 #include "sleepsched.h"
 #include "icons.h"
 #include "buildinfo.h"
+#include "blesrv.h"
 
 namespace Cmd {
 
@@ -91,6 +92,7 @@ static String statusLine() {
   s += "ms wifi=";  s += Net::stateName();
   s += " ip=";      s += Net::ip();
   s += " ssid=";    s += Net::ssid().isEmpty() ? String("(none)") : Net::ssid();
+  s += " ble=";     s += Ble::active() ? (Ble::connected() ? "connected" : "advertising") : "off";
   s += " build=";   s += buildId();
   return s;
 }
