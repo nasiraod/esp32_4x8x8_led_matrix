@@ -30,12 +30,18 @@ enum ClockFont : uint8_t { CFONT_STOCK, CFONT_BIG };
 
 // Clock layouts. 32 columns cannot hold six readable digits (5.3 columns each
 // including separators), so each style trades something different away.
+//
+// CLK_HMS_BIG is appended after CLK_CUSTOM rather than inserted next to
+// CLK_HMS, so a style value already saved in NVS keeps its meaning across
+// this update - the loader in begin() bounds-checks against the last value.
 enum ClockStyle : uint8_t {
   CLK_HM_BAR,     // HH:MM full font + bottom row fills over the minute
   CLK_HM_BLINK,   // HH:MM full font, colon blinks each second
   CLK_MS,         // MM:SS full font - seconds as digits, hours dropped
   CLK_HMS,        // HH:MM:SS in narrow 3x7 digits with real spacing
-  CLK_CUSTOM      // user strftime string, full font, scrolls if too wide
+  CLK_CUSTOM,     // user strftime string, full font, scrolls if too wide
+  CLK_HMS_BIG     // HH:MM:SS in the tall 8-row digits - needs >=39 columns,
+                  // so a 4-module panel falls back to the narrow HMS layout
 };
 
 namespace Display {

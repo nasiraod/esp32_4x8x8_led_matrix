@@ -306,7 +306,7 @@ String handle(const String &raw) {
       return String("clock style=") + Display::clockStyleName() +
              " format=" + Display::clockFormat() +
              " font=" + Display::clockFontName() +
-             " (hmbar|hmblink|ms|hms|custom <strftime>|font stock|big)";
+             " (hmbar|hmblink|ms|hms|hmsbig|custom <strftime>|font stock|big)";
     if (sub == "font") {
       String f = args; f.toLowerCase();
       if      (f == "stock" || f == "normal") Display::setClockFont(CFONT_STOCK);
@@ -320,11 +320,12 @@ String handle(const String &raw) {
     else if (sub == "hmblink") { Display::setClockStyle(CLK_HM_BLINK); }
     else if (sub == "ms")      { Display::setClockStyle(CLK_MS);      }
     else if (sub == "hms")     { Display::setClockStyle(CLK_HMS);     }
+    else if (sub == "hmsbig")  { Display::setClockStyle(CLK_HMS_BIG); }
     else if (sub == "custom") {
       if (args.isEmpty()) return "ERR clock custom <strftime>";
       Display::setClockFormat(args);
     }
-    else return "ERR clock hmbar|hmblink|ms|hms|custom <strftime>";
+    else return "ERR clock hmbar|hmblink|ms|hms|hmsbig|custom <strftime>";
     Display::setMode(MODE_CLOCK);
     return String("OK clock ") + Display::clockStyleName();
   }

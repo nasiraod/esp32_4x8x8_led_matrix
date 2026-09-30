@@ -6,17 +6,17 @@
 // Panel hardware
 //
 // WIRING (VSPI, via level shifter): DIN=GPIO23 (MOSI), CLK=GPIO18 (SCK),
-// CS=GPIO5, VCC=5V. MISO unused - the MAX7219 never talks back.
+// CS=GPIO5, VCC=5V. MISO unused - the MAX7219 never talks back. One CS line
+// drives the whole daisy chain; adding a module is DIN into the previous
+// module's DOUT, plus VCC/GND/CLK/CS in parallel with the rest.
 //
-// ORIENTATION: this panel's DIN enters its LEFTMOST module, while MD_MAX72XX
-// assumes column 0 is on the right. DR0CR0RR0_HW therefore renders a full-width
-// mirror, and PA_FLIP_LR cancels it. PA_FLIP_LR must stay on in BOTH static and
-// scrolling modes - it is the only control over the reverseBuf() path, which
-// fires on (FLIP_LR XOR SCROLL_RIGHT). That is also why scrolling uses
-// PA_SCROLL_RIGHT and static text uses PA_PRINT.
+// ORIENTATION: this panel's DIN enters its LEFTMOST module. display_mgr.cpp
+// drives MD_MAX72XX directly (not MD_Parola) and writes physical column p
+// straight to buffer column p - no mirror needed on this path. See
+// max7219-panel-config project notes for how that was worked out.
 // ---------------------------------------------------------------------------
 #define HARDWARE_TYPE   MD_MAX72XX::DR0CR0RR0_HW
-#define MAX_DEVICES     4
+#define MAX_DEVICES     5    // 5th 8x8 module added 2026-09-30
 #define CS_PIN          5
 #define PANEL_COLUMNS   (8 * MAX_DEVICES)
 

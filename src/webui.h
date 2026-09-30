@@ -85,6 +85,7 @@ vertical-align:middle;background:var(--mut)}
 </div><div class="row" id="clock2" style="margin-bottom:8px">
 <button data-c="ms" onclick="cmd('clock ms')">MM:SS</button>
 <button data-c="hms" onclick="cmd('clock hms')">HH:MM:SS<br><small>narrow</small></button>
+<button data-c="hmsbig" onclick="cmd('clock hmsbig')">HH:MM:SS<br><small>big</small></button>
 </div>
 <div class="lbl"><span>Clock digits</span></div>
 <div class="row" id="cfont">

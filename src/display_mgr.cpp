@@ -175,7 +175,8 @@ static String formatClock() {
       strftime(out, sizeof(out), (tmv.tm_sec & 1) ? "%H %M" : "%H:%M", &tmv);
       break;
     case CLK_MS:   strftime(out, sizeof(out), "%M:%S", &tmv);    break;
-    case CLK_HMS:  strftime(out, sizeof(out), "%H:%M:%S", &tmv); break;
+    case CLK_HMS:
+    case CLK_HMS_BIG: strftime(out, sizeof(out), "%H:%M:%S", &tmv); break;
     case CLK_CUSTOM: strftime(out, sizeof(out), g_clockFmt.c_str(), &tmv); break;
     default:       strftime(out, sizeof(out), "%H:%M", &tmv);    break;  // HM_BAR
   }
@@ -460,6 +461,12 @@ static void build(const String &s) {
   if (g_mode == MODE_CLOCK && g_clockStyle != CLK_CUSTOM) {
     if (g_clockStyle == CLK_HMS) {
       if (buildBigDigits(s, 3)) return;
+    } else if (g_clockStyle == CLK_HMS_BIG) {
+      // Wants the tall 8-row digits specifically - that is the whole point of
+      // this style - but buildBigDigits still falls back to the narrow 3-wide
+      // set if the panel is too small (39 cols needed; 32 does not have it).
+      // On a 4-module panel this ends up identical to plain CLK_HMS.
+      if (buildBigDigits(s, 5)) return;
     } else if (g_clockFont == CFONT_BIG) {
       if (buildBigDigits(s, 5)) return;
     }
@@ -584,7 +591,7 @@ static void saveSettings() {
 void begin() {
   g_prefs.begin("display", false);
   uint8_t st = g_prefs.getUChar("clkstyle", (uint8_t)CLK_HM_BAR);
-  if (st <= (uint8_t)CLK_CUSTOM) g_clockStyle = (ClockStyle)st;
+  if (st <= (uint8_t)CLK_HMS_BIG) g_clockStyle = (ClockStyle)st;
   g_clockFont = g_prefs.getUChar("clkfont", (uint8_t)CFONT_BIG) ? CFONT_BIG : CFONT_STOCK;
   g_flip      = g_prefs.getUChar("flip", 0) != 0;
   g_screen    = g_prefs.getUChar("screen", 1) != 0;
@@ -756,6 +763,7 @@ const char *clockStyleName() {
     case CLK_MS:       return "ms";
     case CLK_HMS:      return "hms";
     case CLK_CUSTOM:   return "custom";
+    case CLK_HMS_BIG:  return "hmsbig";
     default:           return "hmbar";
   }
 }
