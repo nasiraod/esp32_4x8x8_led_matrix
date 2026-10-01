@@ -114,7 +114,7 @@ static String helpText() {
   return F(
     "commands: "
     "text <msg> | mode [text|stopwatch|timer|clock] | "
-    "alert <time> [flash <speed-ms>] <msg> | flash <speed-ms> <msg>|off | "
+    "alert <time> [flash <speed-ms>] <msg>|off | flash <speed-ms> <msg>|off | "
     "ble [on|off] | "
     "scroll on|off|auto | align left|center|right | font normal|narrow | "
     "speed <ms> | bright <0-15> | "
@@ -173,6 +173,15 @@ String handle(const String &raw) {
   // start with the literal words "flash <number>" - vanishingly rare, and it
   // only costs that message an unwanted blink, not a parse error.
   if (verb == "alert") {
+    if (rest.isEmpty() || rest.equalsIgnoreCase("status"))
+      return Display::alertActive()
+          ? String("alert ") + fmtDuration(Display::alertRemainingMs()) + " left"
+          : String("alert off");
+    if (rest.equalsIgnoreCase("off")) {
+      Display::cancelAlert();
+      return "OK alert off";
+    }
+
     String timeTok, afterTime;
     splitRaw(rest, timeTok, afterTime);
     if (timeTok.isEmpty())

@@ -61,6 +61,21 @@ vertical-align:middle;background:var(--mut)}
 <button class="p" onclick="send()">Send</button>
 <button onclick="cmd('text  ')">Clear</button></div></div>
 
+<div class="card"><h2>Alert &amp; Flash</h2>
+<div class="now" id="alertnow">&mdash;</div>
+<input type="text" id="amsg" placeholder="Message" autocomplete="off"
+ onkeydown="if(event.key==='Enter')sendAlert()">
+<div class="row" style="margin-top:8px">
+<input type="text" id="adur" placeholder="Duration (blank = permanent)" autocomplete="off">
+<input type="text" id="aspd" placeholder="Flash ms (blank = steady)" autocomplete="off">
+</div>
+<div class="row" style="margin-top:10px">
+<button class="p" onclick="sendAlert()">Send</button>
+<button onclick="stopAlert()">Stop</button></div>
+<div class="s" style="margin-top:8px">Duration: 5m, 90s, 1h30m or MM:SS - shows the
+message, then reverts on its own. Flash: 50&ndash;5000ms toggle. Leave duration
+blank for a flashing message that stays until you change it.</div></div>
+
 <div class="card"><h2>Mode</h2>
 <div class="now" id="modenow">&mdash;</div>
 <div class="row" id="mode">
@@ -162,6 +177,16 @@ var $=function(i){return document.getElementById(i)};
 function cmd(c){return fetch('/api/cmd?c='+encodeURIComponent(c)).then(function(r){
  return r.text()}).then(function(t){refresh();return t})}
 function send(){var v=$('msg').value;if(v)cmd('text '+v)}
+function sendAlert(){
+ var m=$('amsg').value.trim();
+ if(!m){$('alertnow').textContent='enter a message';return}
+ var d=$('adur').value.trim(),s=$('aspd').value.trim();
+ if(d&&s)      cmd('alert '+d+' flash '+s+' '+m);
+ else if(d)    cmd('alert '+d+' '+m);
+ else if(s)    cmd('flash '+s+' '+m);
+ else          $('alertnow').textContent='enter a duration and/or flash speed';
+}
+function stopAlert(){cmd('alert off').then(function(){return cmd('flash off')})}
 function startTimer(){
  var v=$('td').value.trim();
  if(!v){$('tmr').textContent='enter a duration';return}
@@ -188,6 +213,8 @@ function refresh(){return fetch('/api/status').then(function(r){return r.json()}
   $('net').textContent='SSID '+j.ssid+' · '+j.ip+' · '+j.cols+' cols';
   $('slp').textContent='schedule: '+j.sleep;
   $('tmr').textContent='timer: '+j.timer;
+  $('alertnow').textContent = j.alert!=='off' ? ('Alert: '+j.alert+' left')
+    : (j.flash>0 ? ('Flashing every '+j.flash+'ms') : 'Idle');
   seg('mode','data-m',j.mode);seg('clock','data-c',j.clock);seg('clock2','data-c',j.clock);seg('cfont','data-cf',j.clockfont);seg('align','data-a',j.align);seg('font','data-f',j.font);seg('flip','data-fl',j.flip);seg('screen','data-sc',j.screen);seg('scroll','data-s',j.scroll);
   if(document.activeElement!==$('br')){$('br').value=j.bright;$('bv').textContent=j.bright}
   if(document.activeElement!==$('sp')){$('sp').value=j.speed;$('spv').textContent=j.speed+'ms'}
