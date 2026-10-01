@@ -199,7 +199,9 @@ static void handleApiStatus() {
          : "off";
   j += "\",\"blename\":\"";   j += BLE_DEVICE_NAME;
   j += "\",\"bleaddr\":\"";   j += Ble::address();
-  j += "\",\"build\":\"";  j += buildId();
+  j += "\",\"alert\":";       j += Display::alertActive() ? "true" : "false";
+  j += ",\"flash\":";         j += Display::flashing() ? Display::flashSpeed() : 0;
+  j += ",\"build\":\"";  j += buildId();
   j += "\"}";
   server.send(200, "application/json", j);
 }

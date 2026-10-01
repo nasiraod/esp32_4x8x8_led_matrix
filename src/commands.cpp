@@ -57,6 +57,15 @@ static uint32_t parseDuration(const String &in) {
   return total;
 }
 
+// A bare non-negative integer, e.g. a flash speed in ms - never a duration
+// suffix like "s"/"m"/"h", so it cannot be confused with parseDuration()'s
+// input even if someone's message starts with a plain number.
+static bool isPlainInt(const String &s) {
+  if (s.isEmpty()) return false;
+  for (size_t i = 0; i < s.length(); i++) if (!isDigit(s[i])) return false;
+  return true;
+}
+
 static String fmtDuration(uint32_t ms) {
   const uint32_t sec = ms / 1000;
   char b[24];
@@ -94,6 +103,9 @@ static String statusLine() {
   s += " ip=";      s += Net::ip();
   s += " ssid=";    s += Net::ssid().isEmpty() ? String("(none)") : Net::ssid();
   s += " ble=";     s += Ble::active() ? (Ble::connected() ? "connected" : "advertising") : "off";
+  s += " alert=";   s += Display::alertActive()
+                         ? (fmtDuration(Display::alertRemainingMs()) + " left") : "off";
+  s += " flash=";   s += Display::flashing() ? (String(Display::flashSpeed()) + "ms") : "off";
   s += " build=";   s += buildId();
   return s;
 }
@@ -102,6 +114,7 @@ static String helpText() {
   return F(
     "commands: "
     "text <msg> | mode [text|stopwatch|timer|clock] | "
+    "alert <time> [flash <speed-ms>] <msg> | flash <speed-ms> <msg>|off | "
     "ble [on|off] | "
     "scroll on|off|auto | align left|center|right | font normal|narrow | "
     "speed <ms> | bright <0-15> | "
@@ -139,9 +152,84 @@ String handle(const String &raw) {
 
   if (verb == "text") {
     if (rest.isEmpty()) return "ERR text needs a message";
+    Display::clearFlash();         // plain text means plain text, not still-blinking
     Display::setMessage(rest);
     Display::setMode(MODE_TEXT);
     return "OK text";
+  }
+
+  // Temporary message that reverts to whatever was showing before it, once
+  // <time> elapses. The underlying mode is never actually switched away (see
+  // Display::showAlert) - a clock keeps time and a stopwatch keeps counting
+  // underneath, and nothing about the alert text is ever persisted, so a
+  // reset mid-alert cannot leave it stuck on screen.
+  //
+  // "flash <speed-ms>" is an optional clause recognised right after <time>.
+  // It needs the literal word "flash" because <time> and <speed-ms> are both
+  // bare numbers and the message can legitimately start with one too (e.g.
+  // "alert 10s 42 is the answer") - a pure positional "2 numbers then the
+  // message" grammar cannot tell that apart from the flashing form. The one
+  // case this still cannot distinguish is a message that is ITSELF meant to
+  // start with the literal words "flash <number>" - vanishingly rare, and it
+  // only costs that message an unwanted blink, not a parse error.
+  if (verb == "alert") {
+    String timeTok, afterTime;
+    splitRaw(rest, timeTok, afterTime);
+    if (timeTok.isEmpty())
+      return "ERR alert <time> [flash <speed-ms>] <message>";
+    const uint32_t ms = parseDuration(timeTok);
+    if (ms == 0) return String("ERR alert: bad time '") + timeTok + "'";
+
+    uint16_t flashMs = 0;
+    String message = afterTime;
+
+    String maybeFlash, afterFlash;
+    splitRaw(afterTime, maybeFlash, afterFlash);
+    String maybeFlashLower = maybeFlash; maybeFlashLower.toLowerCase();
+    if (maybeFlashLower == "flash") {
+      String speedTok, afterSpeed;
+      splitRaw(afterFlash, speedTok, afterSpeed);
+      if (isPlainInt(speedTok)) {
+        const long v = speedTok.toInt();
+        if (v < 50 || v > 5000) return "ERR alert flash speed 50-5000 ms";
+        flashMs = (uint16_t)v;
+        message = afterSpeed;
+      }
+      // else: not actually the flash clause - message stays the whole of
+      // afterTime, literal "flash" included.
+    }
+    if (message.isEmpty())
+      return "ERR alert <time> [flash <speed-ms>] <message>";
+
+    Display::showAlert(message, ms, flashMs);
+    String out = String("OK alert ") + fmtDuration(ms);
+    if (flashMs) out += " flash " + String(flashMs) + "ms";
+    return out;
+  }
+
+  // Permanent flashing text - same thing `text` shows, with a blink layered
+  // on top. Persisted like any other text setting, unlike `alert`'s flash.
+  if (verb == "flash") {
+    if (rest.isEmpty() || rest.equalsIgnoreCase("status"))
+      return Display::flashing()
+          ? String("flash ") + Display::flashSpeed() + "ms"
+          : String("flash off");
+    if (rest.equalsIgnoreCase("off")) {
+      Display::clearFlash();
+      return "OK flash off";
+    }
+
+    String speedTok, message;
+    splitRaw(rest, speedTok, message);
+    if (!isPlainInt(speedTok) || message.isEmpty())
+      return "ERR flash <speed-ms> <message> | off";
+    const long v = speedTok.toInt();
+    if (v < 50 || v > 5000) return "ERR flash speed 50-5000 ms";
+
+    Display::setMessage(message);
+    Display::setMode(MODE_TEXT);
+    Display::setFlash((uint16_t)v);
+    return String("OK flash ") + v + "ms";
   }
 
   if (verb == "mode") {

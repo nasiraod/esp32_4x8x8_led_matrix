@@ -110,6 +110,24 @@ void     swReset();
 bool     swRunning();
 uint32_t swElapsedMs();
 
+// Permanent flashing text: behaves exactly like setMode(MODE_TEXT) +
+// setMessage(), with a render-time blank/show toggle layered on top.
+// Persisted to NVS, same as the other text settings. 0 = off.
+void     setFlash(uint16_t ms);
+void     clearFlash();
+bool     flashing();
+uint16_t flashSpeed();
+
+// Alert: show `msg` for `durationMs`, optionally flashing at `flashMs` (0 =
+// steady), then revert automatically to whatever was on screen before -
+// independent of g_mode and never persisted. Any command that changes what
+// is displayed (setMode, setMessage, setFlash) cancels an active alert rather
+// than letting it clobber that change when it times out.
+void     showAlert(const String &msg, uint32_t durationMs, uint16_t flashMs = 0);
+void     cancelAlert();
+bool     alertActive();
+uint32_t alertRemainingMs();
+
 // Screen power. Uses the MAX7219's SHUTDOWN register rather than intensity 0,
 // which still glows faintly. Persisted, so it stays off across a reboot.
 void setScreen(bool on);

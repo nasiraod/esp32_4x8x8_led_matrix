@@ -148,7 +148,8 @@ void uploadBegin() {
   g_saveMsg    = Display::message();
 
   Display::setScreen(true);                     // so progress is visible
-  Display::setMode(MODE_TEXT);
+  Display::setMode(MODE_TEXT);                  // also cancels any active alert
+  Display::clearFlash();                        // a blink would hide "OTA nn%" mid-flash
 
   // "OTA 45%" is 37 columns in the stock font, so it would auto-scroll - and
   // because the string changes every percent, each rebuild reset the scroll to

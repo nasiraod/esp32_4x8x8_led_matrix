@@ -80,6 +80,37 @@ static uint32_t g_tmStart    = 0;                 // millis() at the last start
 static bool     g_tmRunning  = false;
 static uint32_t g_tmDoneAt   = 0;                 // when it hit zero, for blinking
 
+// Flashing: a periodic blank/show toggle applied at render time in blit(), not
+// to g_cols - so it works on whatever is already built (an alert's text, or a
+// normal message) without a second code path. g_permFlash is the persisted
+// "flash <speed> <msg>" setting; g_flashSpeed is what is actually in effect
+// right now, which an alert below can override and later hand back.
+static uint16_t g_permFlash    = 0;      // 0 = off, else ms between toggles
+static uint16_t g_flashSpeed   = 0;
+static bool     g_flashVisible = true;
+static uint32_t g_flashNext    = 0;
+
+// Alert: a transient message that overrides whatever is on screen for a fixed
+// time, then reverts on its own. Deliberately independent of g_mode/g_message
+// and never written to NVS - a clock keeps time and a stopwatch keeps counting
+// underneath it (both are computed from millis()/wall-clock deltas, not from
+// being the thing currently drawn), and if power is lost mid-alert nothing
+// persisted was ever the alert text, so a reboot cannot get stuck on one.
+static bool     g_alertActive = false;
+static String   g_alertText;
+static uint32_t g_alertUntil  = 0;
+
+// Shared by the timeout in tick() and an explicit cancel - either way the
+// permanent flash setting (if any) resumes, and nothing is left to restore
+// for g_mode/g_message, since an alert never touched them. Defined this early
+// (ahead of its own section further down) so tick() can call it directly.
+static void endAlert() {
+  g_alertActive  = false;
+  g_flashSpeed   = g_permFlash;
+  g_flashVisible = true;
+  g_dirty = true;
+}
+
 // Settings are written to NVS on a short delay rather than on every change.
 // OTA progress calls setMessage() about a hundred times per update, and the
 // stopwatch/clock change content constantly - coalescing avoids that many flash
@@ -184,6 +215,10 @@ static String formatClock() {
 }
 
 static String currentText() {
+  // An alert overrides everything else, regardless of g_mode - the mode being
+  // interrupted is left completely alone and resumes on its own once the
+  // alert ends (see the g_alertActive comment by its declaration).
+  if (g_alertActive) return g_alertText;
   switch (g_mode) {
     case MODE_TIMER:     return formatTimer();
     case MODE_STOPWATCH: return formatStopwatch();
@@ -528,6 +563,12 @@ static void blit(int32_t offset) {
     }
   }
 
+  // Flashing blanks the whole frame on its off phase. Scoped to MODE_TEXT and
+  // an active alert - never the clock/timer/stopwatch - so a stale permanent
+  // flash setting left armed from a previous `flash` command cannot start the
+  // clock blinking just because mode was switched back to it.
+  const bool flashOff = !g_flashVisible && (g_alertActive || g_mode == MODE_TEXT);
+
   mx.control(MD_MAX72XX::UPDATE, MD_MAX72XX::OFF);   // batch, one flush at end
   for (int16_t p = 0; p < PANEL_COLUMNS; p++) {
     const int32_t src = offset + p;
@@ -537,6 +578,7 @@ static void blit(int32_t offset) {
     // be overlaid without disturbing the digits. Applied BEFORE the rotation so
     // it turns with everything else.
     if (barCols && p < barCols) v |= 0x80;
+    if (flashOff) v = 0x00;
 
     // 180 rotation = reverse the column order AND flip each column vertically.
     // g_mirror is the panel's wiring fix and composes with it, so the two
@@ -585,6 +627,9 @@ static void saveSettings() {
   g_prefs.putULong("tmdur",    g_tmDuration);
   g_prefs.putString("clkfmt",  g_clockFmt);
   if (g_messageSet) g_prefs.putString("msg", g_message);
+  g_prefs.putUShort("flashms", g_permFlash);   // the permanent setting only - an
+                                                // active alert's own flash speed
+                                                // is deliberately never persisted
   g_saveDirty = false;
 }
 
@@ -609,6 +654,8 @@ void begin() {
   g_clockFmt   = g_prefs.getString("clkfmt", g_clockFmt);
   g_tmDuration = g_prefs.getULong("tmdur", g_tmDuration);
   g_tmRemain   = g_tmDuration;
+  g_permFlash  = g_prefs.getUShort("flashms", 0);
+  g_flashSpeed = g_permFlash;   // no alert is active yet at boot
 
   const String saved = g_prefs.getString("msg", "");
   if (saved.length()) { g_message = saved; g_messageSet = true; }
@@ -634,6 +681,10 @@ void tick() {
     g_tmDoneAt  = now;
     g_dirty     = true;
   }
+
+  // An alert's own timeout - same "latch it, let the rebuild below pick up the
+  // change" shape as the timer-done check above.
+  if (g_alertActive && (int32_t)(now - g_alertUntil) >= 0) endAlert();
 
   if (g_saveDirty && (int32_t)(now - g_saveAt) >= 0) saveSettings();
 
@@ -674,6 +725,15 @@ void tick() {
     }
   }
 
+  // Flashing: same "independent periodic redraw" shape as the seconds bar
+  // above. blit() itself decides whether the current mode is one that should
+  // actually blank on the off phase (see the g_flashVisible check there).
+  if (g_flashSpeed && (int32_t)(now - g_flashNext) >= 0) {
+    g_flashNext    = now + g_flashSpeed;
+    g_flashVisible = !g_flashVisible;
+    blit(g_offset);
+  }
+
   if (!g_scrolling) return;
 
   if ((int32_t)(now - g_nextStep) >= 0) {
@@ -684,7 +744,7 @@ void tick() {
   }
 }
 
-void setMode(DispMode m) { g_mode = m; g_dirty = true; markSave(); }
+void setMode(DispMode m) { cancelAlert(); g_mode = m; g_dirty = true; markSave(); }
 DispMode mode()          { return g_mode; }
 const char *modeName() {
   switch (g_mode) {
@@ -695,7 +755,7 @@ const char *modeName() {
   }
 }
 
-void setMessage(const String &s) { g_message = s; g_messageSet = true; g_dirty = true; markSave(); }
+void setMessage(const String &s) { cancelAlert(); g_message = s; g_messageSet = true; g_dirty = true; markSave(); }
 String message()                 { return g_message; }
 bool messageWasSet()             { return g_messageSet; }
 void setStatusMessage(const String &s) { g_status = s; g_dirty = true; }
@@ -841,6 +901,50 @@ void swReset() { g_swRunning = false; g_swAccum = 0; }
 bool swRunning() { return g_swRunning; }
 uint32_t swElapsedMs() {
   return g_swRunning ? g_swAccum + (millis() - g_swStart) : g_swAccum;
+}
+
+// ---------------------------------------------------------------------------
+// Flashing and alerts. See the g_permFlash/g_flashSpeed and g_alertActive
+// comments by their declarations for the design; this is just the API.
+// ---------------------------------------------------------------------------
+
+void setFlash(uint16_t ms) {
+  g_permFlash = ms;
+  // An active alert owns g_flashSpeed for its own duration - changing the
+  // permanent setting underneath it takes effect once the alert ends, not
+  // immediately, so the alert's own flash speed is not swapped out mid-blink.
+  if (!g_alertActive) {
+    g_flashSpeed   = ms;
+    g_flashVisible = true;
+    g_flashNext    = millis() + (ms ? ms : 1);
+  }
+  g_dirty = true;
+  markSave();
+}
+void     clearFlash()  { setFlash(0); }
+bool     flashing()    { return g_flashSpeed > 0; }
+uint16_t flashSpeed()  { return g_flashSpeed; }   // live effective speed - an
+                                                   // alert's own speed while one
+                                                   // is active, else the permanent
+                                                   // (persisted) setting
+
+void showAlert(const String &msg, uint32_t durationMs, uint16_t flashMs) {
+  g_alertText    = msg;
+  g_alertActive  = true;
+  g_alertUntil   = millis() + durationMs;
+  g_flashSpeed   = flashMs;             // 0 = steady; overrides g_permFlash for now
+  g_flashVisible = true;
+  g_flashNext    = millis() + (flashMs ? flashMs : 1);
+  g_dirty = true;
+}
+
+void cancelAlert() { if (g_alertActive) endAlert(); }
+
+bool     alertActive() { return g_alertActive; }
+uint32_t alertRemainingMs() {
+  if (!g_alertActive) return 0;
+  const int32_t left = (int32_t)(g_alertUntil - millis());
+  return left > 0 ? (uint32_t)left : 0;
 }
 
 }  // namespace Display
