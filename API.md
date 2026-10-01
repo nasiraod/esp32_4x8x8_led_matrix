@@ -1,0 +1,396 @@
+# LED Panel Control API
+
+Reference for controlling the ESP32 LED matrix panel programmatically — written
+for an AI agent or automated client to read once and act on, not as a tutorial.
+For hardware/build/flash instructions see `README.md`; this document covers
+**only** the runtime control surface: how to connect, what to send, and what
+comes back.
+
+Every example reply in this document was captured from a live device
+(firmware built 2026-10-01, branch `ble-errata-test`), not written from
+memory. If the device's `build` reply is later than that, treat anything
+here that looks version-sensitive as a hint, not a guarantee — cross-check
+with the live `help` and `status` commands first.
+
+- Panel: 5 daisy-chained 8×8 MAX7219 modules, **40 columns** wide.
+- One command parser (`src/commands.cpp`) is shared by **every** transport
+  below — a command behaves identically regardless of which one you use, and
+  this document's command reference applies to all of them without exception.
+
+---
+
+## 1. Transports
+
+| Transport | Address | Framing | Notes |
+|---|---|---|---|
+| **HTTP** | `http://<ip>/api/cmd?c=<command>` (GET) | one command per request, URL-encoded | reply is the raw response as `text/plain`, HTTP 200 even for `ERR ...` replies |
+| **TCP / Telnet** | `<ip>:23` | one command per line, `\n` or `\r` terminated | real telnet clients work (IAC negotiation is parsed and actively refused); so does plain `nc` |
+| **Serial (USB)** | 115200 8N1 | one command per line, `\n` or `\r` terminated | same framing as TCP |
+| **BLE** | device name `LEDPanel`, Nordic UART Service | write to RX, subscribe to TX for the reply | see §1.1 |
+
+Use `http://ledpanel.local` instead of a raw IP once the panel has joined your
+WiFi — it registers that mDNS name on connect. The IP is also shown on the
+panel itself when it first associates, and in `status` / `/api/status`.
+
+If the device cannot join any saved WiFi network, it falls back to a SoftAP
+named `LEDPanel-XXXX` (open the captive portal at `192.168.4.1` to configure
+credentials) while continuing to scan for the saved network in the
+background. BLE and serial work in this state too, so those are the reliable
+fallback transports if WiFi is not yet configured.
+
+### 1.1 BLE details
+
+```
+Device name:        LEDPanel
+Service UUID:       6E400001-B5A3-F393-E0A9-E50E24DCCA9E   (Nordic UART Service)
+RX characteristic:  6E400002-B5A3-F393-E0A9-E50E24DCCA9E   (WRITE / WRITE_NO_RESPONSE — send commands here)
+TX characteristic:  6E400003-B5A3-F393-E0A9-E50E24DCCA9E   (NOTIFY — replies arrive here)
+```
+
+- You must subscribe to notifications on the TX characteristic (write `0x0001`
+  to its CCCD) to receive replies — most BLE terminal apps (nRF Connect,
+  Serial Bluetooth Terminal) do this automatically on connect.
+- A write is split on `\n` if it contains one; otherwise the whole write is
+  treated as a single command. A trailing newline is optional either way.
+- Only one command's reply is sent per command — there is no unsolicited
+  push notification stream (the device does not proactively notify on state
+  changes from other transports; poll `status` / `/api/status` for that).
+- BLE may be entirely absent on a given build: if the firmware was compiled
+  with `ENABLE_BLE=0`, the device will not advertise at all. Confirm with the
+  `ble` command over another transport first if you are unsure.
+
+### 1.2 Reply conventions (all transports)
+
+- A command that **changes state** replies `OK <summary>` on success.
+- A command that **fails validation** replies `ERR <usage or reason>`.
+- A command that **only reports state** (a bare verb, or `status`) replies with
+  the bare value/line — no `OK`/`ERR` prefix — so the reply can be used
+  directly without stripping anything.
+- Empty input (blank line) produces no reply at all, on every transport.
+- The command verb and any fixed keyword arguments (`on`/`off`/`auto`,
+  `left`/`center`/`right`, clock style names, etc.) are **case-insensitive**.
+  Free-form text is **case-preserved**: message text, WiFi SSID/password, and
+  `clock custom` strftime formats.
+
+---
+
+## 2. Command reference
+
+`<...>` = required argument, `[...]` = optional, `a|b` = choice. Arguments are
+space-separated; a message/text argument is "the rest of the line" and may
+itself contain spaces.
+
+| Command | Syntax | Effect | Example → reply |
+|---|---|---|---|
+| Help | `help` / `?` | Lists every command, one line. | — |
+| Build | `build` / `version` | Firmware build identity. | `build` → `build 2026-10-01 09:23:08 gecc7769+` |
+| Status | `status` | Full one-line state dump (all fields, §3.1). | — |
+| Reboot | `reboot` | Immediate software restart. | → `OK` |
+| Icons | `icons` | Lists every `{name}` token usable inside message text; a trailing `*` marks ones with an animated frame (use `{name*}`). | → `icons: bell* check cloud ... {name} still, {name*} animated` |
+| Text | `text <msg>` | Show `<msg>`, switch to text mode. Bare `text` (no message) errors. Clears any active permanent flash. | `text Hello World` → `OK text` |
+| Mode | `mode [text\|stopwatch\|timer\|clock]` | Bare: **query** current mode. With an argument: switch mode (does not touch the content of that mode). | `mode` → `mode clock`; `mode timer` → `OK mode timer` |
+| Alert | `alert <time> [flash <speed-ms>] <msg>` | Show `<msg>` for `<time>`, then **auto-revert** to whatever was showing before — without disturbing it (a clock keeps time, a stopwatch keeps counting, underneath). See §2.1 for `<time>` syntax and the flash-clause grammar. | `alert 10s Back soon` → `OK alert 10s` |
+| Alert off | `alert off` | Cancel an active alert immediately, reverting now instead of waiting it out. Safe to call with none active. | → `OK alert off` |
+| Alert status | `alert` / `alert status` | Query: time remaining, or `off`. | `alert` → `alert 4s left` or `alert off` |
+| Flash (permanent) | `flash <speed-ms> <msg>` | Show `<msg>`, flashing (blank/show toggle) every `<speed-ms>`. Behaves like `text`, persists like `text` — not temporary. `<speed-ms>` range: **50–5000**. | `flash 300 SALE` → `OK flash 300ms` |
+| Flash off | `flash off` | Stop flashing (message stays, stops blinking). Safe with none active. | → `OK flash off` |
+| Flash status | `flash` / `flash status` | Query: current speed, or `off`. | `flash` → `flash 300ms` or `flash off` |
+| Scroll | `scroll on\|off\|auto` | `auto` = scroll only if the message is wider than 40 columns. **No bare-query form** — `scroll` alone errors. | `scroll auto` → `OK scroll auto` |
+| Align | `align left\|center\|right` | Text justification. **No bare-query form.** | `align left` → `OK align left` |
+| Font | `font [normal\|narrow]` | `normal` = full 5×7 ASCII; `narrow` = 3×8 caps-only, ~34% narrower. Bare: query (format differs — see note below). | `font` → `font=normal (normal\|narrow; narrow is 3x8 uppercase)` |
+| Speed | `speed <ms>` | Scroll step interval, range **5–1000**. ⚠️ **No real bare-query form** — see §6 gotcha. | `speed 40` → `OK speed 40` |
+| Brightness | `bright <0-15>` / `brightness <0-15>` | Panel intensity. ⚠️ **Bare `bright` sets it to 0** — see §6 gotcha, this is not a query. | `bright 8` → `OK bright 8` |
+| Screen | `screen on\|off\|toggle` | MAX7219 hardware shutdown (true dark, not just intensity 0). Bare `screen` is a harmless no-op that reports current state with an `OK` prefix. | `screen off` → `OK screen off` |
+| Flip | `flip on\|off\|toggle` | 180° rotation, for upside-down mounting. Bare `flip` is a no-op status report (same shape as `screen`). | `flip on` → `OK flip on` |
+| Mirror | `mirror on\|off` | Panel wiring compensation; not normally needed. **No bare-query form** (unlike `flip`). | `mirror off` → `OK mirror off` |
+| HW type | `hw [0-7]` | MAX7219 module type index, for orientation bring-up. Bare: query. | `hw` → `hw=0 (0-7)` |
+| Stopwatch | `sw start\|stop\|toggle\|reset` | Switches to stopwatch mode as a side effect. **No bare-query form** (bare `sw` errors — use `status`). | `sw toggle` → `OK sw running 1234ms` |
+| Timer | `timer <dur>\|start\|stop\|toggle\|reset` | `<dur>` sets **and starts** a countdown (see §2.1 for syntax); switches to timer mode. Bare/`status`: query. | `timer 5m` → `OK timer 5m00s running` |
+| Clock style | `clock hmbar\|hmblink\|ms\|hms\|hmsbig\|custom <strftime>` | Switches to clock mode. `hmsbig` needs ≥39 columns (this panel has 40) or silently falls back to `hms`'s narrow digits. `custom` takes a strftime format string as free text. Bare/`status`: query. | `clock hms` → `OK clock hms` |
+| Clock font | `clock font <stock\|big>` | `stock` = 5×7 with room for the `hmbar` seconds bar; `big` = 8-row digits, no bar room. **No bare-query form** — `clock font` alone errors; the current value is only visible via `clock` (bare) or `status`. | `clock font big` → `OK clock font big` |
+| Timezone | `tz [<posix-tz>]` | Bare: query. With an argument: set and apply immediately (affects clock mode and NTP-derived time). | `tz America/Denver`→ wrong; use POSIX form, e.g. `tz MST7MDT,M3.2.0,M11.1.0` |
+| BLE | `ble [on\|off]` | Bare: query name/address/UUID/connection state. `on`/`off` toggles **advertising only** (the stack stays initialised; an existing connection is not dropped by `off`). Errors if BLE was not compiled into this build. | `ble` → `ble advertising name=LEDPanel addr=AA:BB:CC:DD:EE:FF uuid=6E400001-...` |
+| WiFi | `wifi status\|set <ssid> [pass]\|clear\|portal` | `set` saves credentials and connects (SSID/password are case-preserved; an SSID containing a space cannot be passed this way — use the captive portal form instead). `clear` forgets credentials and opens the portal. `portal` forces the portal up without clearing anything. | `wifi status` → `wifi=connected ip=192.168.1.187 ssid=MyNet ap=` (`ap=` is only non-empty while the SoftAP portal is actually running) |
+| Sleep schedule | `sleep HH:MM HH:MM [dim 0-15]` / `sleep off` | Blank (or dim to a level) the panel between two times of day. Bare/`status`: query. | `sleep 23:00 07:00` → `OK sleep 23:00-07:00 [pending] off` |
+
+### 2.1 Duration and speed syntax
+
+Any `<time>`/`<dur>` argument (`alert`, `timer`) accepts:
+
+- A bare integer = **seconds**: `90`
+- Unit-suffixed, combinable: `5m`, `1h30m`, `2m30s` (`h`/`m`/`s`)
+- `MM:SS`: `05:30`
+
+An invalid duration (`alert bogus hello`, `timer nonsense`) replies
+`ERR ...` and changes nothing.
+
+A `<speed-ms>` argument (`alert ... flash <speed-ms> ...`, `flash <speed-ms>`)
+is always a **bare integer in milliseconds**, range **50–5000**. It is never
+suffixed and is parsed completely differently from a duration — see the
+grammar note below.
+
+### 2.2 The `alert ... flash <speed-ms> ...` grammar, precisely
+
+```
+alert <time> <message>
+alert <time> flash <speed-ms> <message>
+```
+
+Both `<time>` and `<speed-ms>` are bare integers, and `<message>` is free text
+that may itself start with a digit (`alert 10s 42 is the answer`). A purely
+positional "two numbers then the message" grammar cannot tell the two forms
+apart, so the **literal word `flash`** is required to introduce the optional
+speed clause — it is not optional punctuation, it is the disambiguator:
+
+- `alert 10s Hello` → shows "Hello" for 10s, no flash.
+- `alert 10s flash 300 Hello` → shows "Hello" for 10s, flashing every 300ms.
+- `alert 10s flash sale now` → the token after `flash` ("sale") is not a
+  number, so the flash clause is rejected and the **entire** remainder,
+  including the literal word "flash", becomes the message: shows
+  "flash sale now" for 10s, not flashing.
+- `alert 10s flash 99999 hi` → `99999` **is** a number but out of the
+  50–5000 range → this call **errors** (`ERR alert flash speed 50-5000 ms`)
+  rather than falling back to treating it as a plain message. This is the one
+  sharp edge in the grammar: a message that is itself meant to start with the
+  literal words "flash `<number-in-range>`" will be misread as the flash
+  clause. If you need to display such a message, there is no escape sequence
+  for it — rephrase the message instead.
+
+---
+
+## 3. Status and telemetry
+
+Two different ways to read device state exist, and they are **not** the same
+shape — pick whichever has the field you need, or poll both.
+
+### 3.1 `status` command (text, any transport)
+
+One line, `key=value` pairs space-separated. Full field list, in order:
+
+```
+mode align scroll(live) cols/PANEL_COLUMNS speed bright font clock/clockfont
+hw screen sleep flip mirror timer/run-or-stop sw/elapsed-ms wifi ip ssid
+ble alert flash build
+```
+
+Live example:
+
+```
+mode=clock align=center scroll=auto(static) cols=39/40 speed=40 bright=0
+font=normal clock=hmsbig/big hw=0 screen=on sleep=disabled flip=off
+mirror=off timer=1m00s/stop sw=stop/0ms wifi=connected ip=192.168.1.187
+ssid=MyNet ble=advertising alert=off flash=off build=2026-10-01 09:23:08 gecc7769+
+```
+
+Notes on fields that aren't self-explanatory:
+
+- `scroll=auto(static)` — the first part is the **preference** (`on`/`off`/
+  `auto`); the parenthesised part is whether it is **actually** scrolling
+  right now.
+- `cols=39/40` — rendered width of current content / panel width.
+- `clock=hmsbig/big` — clock **style** / clock **digit font**, independent
+  settings (see the `clock` and `clock font` commands).
+- `timer=1m00s/stop` — remaining time / `run` or `stop`. Does **not**
+  distinguish "stopped because it finished" from "never started" — use the
+  `timer` command itself for that (`running`/`done`/`stopped`).
+- `sw=stop/0ms` — running state / elapsed milliseconds.
+- `alert=4s left` or `alert=off`.
+- `flash=300ms` or `flash=off`.
+
+This line has fields the JSON endpoint lacks entirely: **`hw`, `mirror`,
+`sw`**, and the live scrolling sub-state. If you need any of those, use this,
+not `/api/status`.
+
+### 3.2 `GET /api/status` (HTTP only, JSON)
+
+```json
+{
+  "mode": "clock",
+  "align": "center",
+  "scroll": "auto",
+  "bright": 0,
+  "speed": 40,
+  "timer": "0 stop",
+  "cols": 39,
+  "wifi": "connected",
+  "ip": "192.168.1.187",
+  "ssid": "MyNet",
+  "clock": "hmsbig",
+  "clockfont": "big",
+  "font": "normal",
+  "flip": "off",
+  "screen": "on",
+  "sleep": "disabled",
+  "ble": "advertising",
+  "blename": "LEDPanel",
+  "bleaddr": "24:0a:c4:81:9b:46",
+  "alert": "off",
+  "flash": 0,
+  "build": "2026-10-01 09:23:08 gecc7769+"
+}
+```
+
+| Field | Type | Values / notes |
+|---|---|---|
+| `mode` | string | `text` \| `stopwatch` \| `timer` \| `clock` |
+| `align` | string | `left` \| `center` \| `right` |
+| `scroll` | string | `on` \| `off` \| `auto` — **preference only**, no live scrolling flag in this endpoint |
+| `bright` | number | 0–15 |
+| `speed` | number | ms, 5–1000 |
+| `timer` | string | `"<remaining-seconds> run\|done\|stop"`, e.g. `"45 run"` |
+| `cols` | number | rendered width of current content, in columns |
+| `wifi` | string | `connected` \| `connecting` \| `portal` |
+| `ip` | string | dotted-quad |
+| `ssid` | string | `(none)` if no network saved |
+| `clock` | string | clock style name (`hmbar`\|`hmblink`\|`ms`\|`hms`\|`hmsbig`\|`custom`) |
+| `clockfont` | string | `stock` \| `big` |
+| `font` | string | `normal` \| `narrow` |
+| `flip` | string | `on` \| `off` |
+| `screen` | string | `on` \| `off` |
+| `sleep` | string | free-form, same text as the `sleep` command's query reply |
+| `ble` | string | `connected` \| `advertising` \| `idle` \| `off` |
+| `blename` | string | advertised BLE name (constant, `"LEDPanel"`) |
+| `bleaddr` | string | BLE MAC, or `"n/a"` if BLE is off/not built |
+| `alert` | string | `"<N>s"` remaining, or `"off"` |
+| `flash` | number | ms, or `0` if not flashing (this is the **live effective** speed — during an alert's own flash it reflects that, not any separately-configured permanent speed) |
+| `build` | string | `"<date> <time> g<short-sha>[+]"` — trailing `+` means uncommitted changes were present at build time |
+
+Fields present in `status` but **absent here**: `hw`, `mirror`, `sw`.
+
+### 3.3 `GET /status` (HTTP only — do not confuse with `/api/status`)
+
+A much smaller, legacy JSON object, used by the captive-portal page only:
+
+```json
+{"state":"connected","ssid":"MyNet","ip":"192.168.1.187"}
+```
+
+Prefer `/api/status` (§3.2) for anything new — `state` here is the same value
+as `wifi` there.
+
+---
+
+## 4. Other HTTP endpoints
+
+These exist for the browser-based control page and firmware updates, not for
+general scripted control — but are documented for completeness.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/` | Control page (connected) or WiFi setup form (portal mode) |
+| GET | `/control` | Control page, always, regardless of connection state |
+| GET | `/wifi` | WiFi setup form, always reachable |
+| POST | `/save` | Submits WiFi credentials from the setup form (`ssid`/`ssid_manual`, `pass`) |
+| GET | `/api/cmd?c=<command>` | **The programmatic command endpoint — see §1.** |
+| GET | `/api/status` | **JSON telemetry — see §3.2.** |
+| GET | `/status` | Legacy minimal JSON — see §3.3 |
+| POST | `/update` | Firmware upload (multipart form, field name `firmware`), **HTTP Basic Auth required** — see §5 |
+
+---
+
+## 5. Firmware updates (OTA)
+
+Two paths, both requiring the OTA password (`ledpanel-ota` by default, set in
+firmware at build time — treat as a secret, not a public default):
+
+- **ArduinoOTA** (network push, typically via `pio run -e esp32ota -t upload`
+  or raw `espota.py`): hostname `ledpanel.local`, port `3232`, same password.
+- **HTTP upload**: `POST /update` with HTTP Basic Auth (`admin` / the OTA
+  password) and the `.bin` as multipart field `firmware`. Reply is `200` +
+  `"OK - rebooting into the new firmware"` on success, `500` + an error
+  string on failure (old firmware is kept and continues running).
+
+The device self-tests a freshly flashed image for 30 seconds before
+committing to it, with up to 3 boot attempts, before automatically rolling
+back to the previous working image if it never stabilizes. A command sent
+mid-rollback may simply not be answered — treat a timeout here as "wait and
+re-check `build`," not as a protocol error.
+
+---
+
+## 6. Known gotchas
+
+- **`bright` with no argument is not a query — it sets brightness to 0**,
+  visibly blanking the panel. There is no bare-query form for brightness;
+  read it from `status` or `/api/status` instead. (`speed` with no argument
+  is safe — it happens to always fail its 5–1000 bounds check and errors
+  instead of applying — but do not rely on that distinction; just always
+  pass an argument to both.)
+- **Bare-query support is inconsistent across commands** — this is the
+  existing behavior, not a simplification on this document's part:
+  - Have a bare-query form: `mode`, `font`, `hw`, `clock`, `tz`, `wifi`,
+    `sleep`, `timer`, `alert`, `flash`, `ble`, `diag`.
+  - Bare input is a harmless no-op status report (replies `OK`, changes
+    nothing): `screen`, `flip`.
+  - Bare input **errors**: `scroll`, `align`, `mirror`, `sw`, `text`,
+    `clock font`, `speed` (coincidentally, per above).
+  - Bare input is **dangerous**: `bright` (sets to 0 — see above).
+
+  When scripting against this device, always pass an explicit argument
+  unless you have specifically confirmed the bare behavior of that command
+  above.
+- **`mode <x>` switches which mode is displayed; it does not touch that
+  mode's own content.** Switching to `timer` does not start or change the
+  timer — set it separately with `timer <dur>`. Same for `clock` (style is
+  independent, set with `clock <style>`) and `stopwatch` (`sw start`, etc).
+- **An `alert` never changes `mode`.** While one is active, `status`/
+  `/api/status` still report the mode that was showing *before* the alert
+  (a clock stays reported as `clock`) — the only signal that an alert is
+  overlaying it is the separate `alert=` field. Don't infer "no alert
+  active" from the `mode` field.
+- **Hardware note, not a firmware bug:** at least one of this project's two
+  ESP32 boards (an original-revision "rev-0" chip) hangs transiently on
+  roughly 1 in 4 boots, recovering on its own via watchdog within ~10s. If an
+  OTA update or `reboot` seems to produce no response for ~10–15s, that is
+  normal recovery, not a stuck device — wait and retry `build`/`status`
+  before concluding the panel is unreachable.
+
+---
+
+## 7. Diagnostic commands — not for routine use
+
+`diag` is a hardware bring-up/debug family, not part of the stable control
+surface. An automated client should not call it except to deliberately
+reproduce or investigate a hardware issue.
+
+| Command | Effect | Risk |
+|---|---|---|
+| `diag` / `diag chip` | Chip revision, core count, live CPU/APB/XTAL frequency, free heap. | None — read-only. |
+| `diag cpu <80\|160\|240> [force]` | Changes the CPU clock live. | **Can permanently hang certain hardware revisions**, requiring a physical power cycle to recover (no watchdog fires) — the firmware refuses this on known-affected silicon unless `force` is given. Do not pass `force` unless you specifically intend to test this. |
+| `diag crash` | Deliberately hangs the main loop forever. | The device becomes fully unresponsive on every transport for ~10 seconds until the task watchdog panics and reboots it. Used only to test the OTA rollback/retry path. |
+| `diag ble on\|nosleep` | Manually starts the BLE stack (only meaningful on a build with `BLE_AUTOSTART=0`, where BLE does not start on its own). | Low — but irrelevant on a normally-configured build, where BLE is already active by the time you can issue any command. |
+
+---
+
+## 8. Icons
+
+Inline tokens inside any message text: `{name}` for a static icon, `{name*}`
+for its animated version (if it has one). Example: `text {bell} Laundry done`.
+
+The live, authoritative list is always available via the `icons` command —
+**query it rather than hardcoding a list**, since icons are added over time.
+Verified reply as of this build (all 18 currently have an animated form):
+
+```
+icons: wifi* bell* heart* hourglass* warn* check* mail* home* phone* alarm*
+sun* cloud* rain* snow* moon* smile* note* star*  |  {name} still, {name*} animated
+```
+
+---
+
+## 9. Worked example (HTTP)
+
+```
+GET /api/cmd?c=status
+→ mode=clock align=center ... build=2026-10-01 09:23:08 gecc7769+
+
+GET /api/cmd?c=alert%2010s%20flash%20300%20Delivery%20arriving
+→ OK alert 10s flash 300ms
+
+GET /api/status
+→ {"mode":"clock", ..., "alert":"8s", "flash":300, ...}
+
+# 10 seconds later, no further action needed:
+GET /api/status
+→ {"mode":"clock", ..., "alert":"off", "flash":0, ...}
+```
