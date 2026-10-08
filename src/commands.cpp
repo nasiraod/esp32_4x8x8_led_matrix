@@ -7,6 +7,8 @@
 #include "buildinfo.h"
 #include <esp_chip_info.h>
 #include "blesrv.h"
+#include "encoder.h"
+#include "knobui.h"
 
 namespace Cmd {
 
@@ -115,7 +117,7 @@ static String helpText() {
     "commands: "
     "text <msg> | mode [text|stopwatch|timer|clock] | "
     "alert <time> [flash <speed-ms>] <msg>|off | flash <speed-ms> <msg>|off | "
-    "ble [on|off] | "
+    "ble [on|off] | knob [cw|ccw|click|long|steps 1|2|4|reverse on|off] | "
     "scroll on|off|auto | align left|center|right | font normal|narrow | "
     "speed <ms> | bright <0-15> | "
     "screen on|off|toggle | sleep HH:MM HH:MM [dim]|off | "
@@ -567,6 +569,50 @@ String handle(const String &raw) {
     out += " addr=";  out += Ble::address();
     out += " uuid=";  out += BLE_SERVICE_UUID;
     return out;
+  }
+
+  // The rotary knob. `cw`/`ccw`/`click`/`long` feed KnobUi directly - the same
+  // calls the real encoder makes - so the whole interface can be exercised from
+  // here with nothing wired up. `steps` and `reverse` tune a real encoder.
+  if (verb == "knob") {
+    String sub, arg;
+    splitRaw(rest, sub, arg);
+    sub.toLowerCase();
+    arg.toLowerCase();
+
+    if (sub.isEmpty() || sub == "status") {
+      return String("knob state=") + KnobUi::describe() +
+             " steps=" + Encoder::stepsPerDetent() +
+             " reverse=" + (Encoder::reverse() ? "on" : "off") +
+             " detents=" + Encoder::detents() +
+             " edges=" + Encoder::edgeCount() +
+             " sw=" + (Encoder::switchDown() ? "down" : "up") +
+             " pins=" + ENC_PIN_CLK + "/" + ENC_PIN_DT + "/" + ENC_PIN_SW;
+    }
+
+    if (sub == "cw" || sub == "ccw") {
+      const long n = arg.isEmpty() ? 1 : arg.toInt();
+      if (n < 1 || n > 20) return "ERR knob cw|ccw [1-20]";
+      KnobUi::rotate(sub == "cw" ? (int)n : -(int)n);
+      return String("OK knob ") + KnobUi::describe();
+    }
+    if (sub == "click") { KnobUi::click();     return String("OK knob ") + KnobUi::describe(); }
+    if (sub == "long")  { KnobUi::longPress(); return String("OK knob ") + KnobUi::describe(); }
+
+    if (sub == "steps") {
+      const long n = arg.toInt();
+      if (n != 1 && n != 2 && n != 4) return "ERR knob steps 1|2|4";
+      Encoder::setStepsPerDetent((uint8_t)n);
+      return String("OK knob steps ") + Encoder::stepsPerDetent();
+    }
+    if (sub == "reverse") {
+      if      (arg == "on")  Encoder::setReverse(true);
+      else if (arg == "off") Encoder::setReverse(false);
+      else return "ERR knob reverse on|off";
+      return String("OK knob reverse ") + (Encoder::reverse() ? "on" : "off");
+    }
+
+    return "ERR knob [cw|ccw [n]|click|long|steps 1|2|4|reverse on|off]";
   }
 
   if (verb == "reboot") {

@@ -110,6 +110,7 @@ itself contain spaces.
 | Clock font | `clock font <stock\|big>` | `stock` = 5×7 with room for the `hmbar` seconds bar; `big` = 8-row digits, no bar room. **No bare-query form** — `clock font` alone errors; the current value is only visible via `clock` (bare) or `status`. | `clock font big` → `OK clock font big` |
 | Timezone | `tz [<posix-tz>]` | Bare: query. With an argument: set and apply immediately (affects clock mode and NTP-derived time). | `tz America/Denver`→ wrong; use POSIX form, e.g. `tz MST7MDT,M3.2.0,M11.1.0` |
 | BLE | `ble [on\|off]` | Bare: query name/address/UUID/connection state. `on`/`off` toggles **advertising only** (the stack stays initialised; an existing connection is not dropped by `off`). Errors if BLE was not compiled into this build. | `ble` → `ble advertising name=LEDPanel addr=AA:BB:CC:DD:EE:FF uuid=6E400001-...` |
+| Knob | `knob [cw\|ccw [n]\|click\|long\|steps 1\|2\|4\|reverse on\|off]` | The rotary-encoder interface — see §2.3. Bare: query state and wiring diagnostics. `cw`/`ccw`/`click`/`long` **act**: they inject exactly the events the physical knob produces. `steps`/`reverse` tune a real encoder (persisted). | `knob` → `knob state=idle steps=4 reverse=off detents=0 edges=0 sw=up pins=32/33/25`; `knob click` → `OK knob idle` |
 | WiFi | `wifi status\|set <ssid> [pass]\|clear\|portal` | `set` saves credentials and connects (SSID/password are case-preserved; an SSID containing a space cannot be passed this way — use the captive portal form instead). `clear` forgets credentials and opens the portal. `portal` forces the portal up without clearing anything. | `wifi status` → `wifi=connected ip=192.168.1.187 ssid=MyNet ap=` (`ap=` is only non-empty while the SoftAP portal is actually running) |
 | Sleep schedule | `sleep HH:MM HH:MM [dim 0-15]` / `sleep off` | Blank (or dim to a level) the panel between two times of day. Bare/`status`: query. | `sleep 23:00 07:00` → `OK sleep 23:00-07:00 [pending] off` |
 
@@ -155,6 +156,54 @@ speed clause — it is not optional punctuation, it is the disambiguator:
   literal words "flash `<number-in-range>`" will be misread as the flash
   clause. If you need to display such a message, there is no escape sequence
   for it — rephrase the message instead.
+
+### 2.3 The `knob` command and the rotary knob
+
+The panel can have a rotary encoder with a push switch (CLK=GPIO32, DT=GPIO33,
+SW=GPIO25; see `README.md` for wiring). `knob cw|ccw|click|long` feed the same
+four events into the same state machine, so an automated client can drive the
+whole interface with no hardware attached — and **they act, they do not just
+report**: `knob click` on the clock starts the stopwatch.
+
+| State string | Meaning |
+|---|---|
+| `idle` | no menu open |
+| `menu:<ITEM>` | menu open on `CLOCK` `WATCH` `TIMER` `TEXT` `BRIGHT` `STYLE` `OFF` |
+| `bright:<0-15>` | adjusting brightness |
+| `style:<name>` | adjusting the clock layout (`hmbar` `hmblink` `ms` `hms` `hmsbig`) |
+| `timer:<MM:SS>` | adjusting the timer duration |
+
+Every `knob cw|ccw|click|long` reply is `OK knob <state>`; `cw`/`ccw` take an
+optional count, 1–20. Behaviour of each event in each state is tabulated in
+`README.md` under *Rotary knob*; the short version:
+
+- **Idle:** `cw`/`ccw` open the menu. `click` on the clock starts the stopwatch
+  from zero (a stopwatch already running is shown, never reset); on the stopwatch
+  or timer it starts/stops. `long` resets the stopwatch/timer, and a second `long`
+  at zero returns to the clock.
+- **Menu:** `cw`/`ccw` move through the list (it wraps), `click` selects,
+  `long` cancels. Idle for 5 s cancels.
+- **Adjusters** (`bright`, `style`, `timer`): `cw`/`ccw` change the value,
+  `click` or 5 s idle keeps it, `long` undoes it.
+- **If the panel is blanked** (`screen off` or the sleep schedule), the first
+  event of any kind only wakes it and does nothing else.
+- **During an OTA update** every event is ignored.
+
+Things that will surprise a client:
+
+- **The menu is drawn with the alert mechanism.** While it (or the brightness or
+  timer adjuster) is open, `status` shows `alert=Ns left` and `/api/status` shows
+  `"alert":"5s"`. `alert off` closes it. The clock-style adjuster has no overlay
+  — the clock itself is the preview.
+- **`mode` does not change while a menu is open** — same rule as any alert.
+  Selecting a menu item is what changes it.
+- **A `knob` event can change persisted state.** Switching mode, brightness, or
+  clock style from the knob is saved exactly as if done by command.
+- `knob steps` takes `1`, `2` or `4` (edges per click; most encoders are `4`);
+  `knob reverse on` flips the direction. Both are saved across reboots.
+  `edges` in the bare reply counts every pin-change interrupt, noise included;
+  `detents` counts clicks after steps/reverse, clockwise positive. If `edges`
+  never moves when you turn the knob, it is a wiring problem, not a settings one.
 
 ---
 
@@ -319,7 +368,7 @@ re-check `build`," not as a protocol error.
 - **Bare-query support is inconsistent across commands** — this is the
   existing behavior, not a simplification on this document's part:
   - Have a bare-query form: `mode`, `font`, `hw`, `clock`, `tz`, `wifi`,
-    `sleep`, `timer`, `alert`, `flash`, `ble`, `diag`.
+    `sleep`, `timer`, `alert`, `flash`, `ble`, `knob`, `diag`.
   - Bare input is a harmless no-op status report (replies `OK`, changes
     nothing): `screen`, `flip`.
   - Bare input **errors**: `scroll`, `align`, `mirror`, `sw`, `text`,

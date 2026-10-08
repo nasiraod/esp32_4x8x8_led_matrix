@@ -22,6 +22,23 @@ until it doesn't. A 74AHCT125 buffer (or MAX7221 modules) is the correct fix.
 Four modules at full brightness can pull well over an amp, so power the panel
 from its own supply rather than the ESP32's regulator.
 
+### Rotary encoder (optional)
+
+A KY-040 style encoder with a push switch gives the panel a physical control.
+
+| Encoder | ESP32 | Notes |
+|---|---|---|
+| CLK | GPIO32 | |
+| DT  | GPIO33 | |
+| SW  | GPIO25 | push switch, active low |
+| +   | **3V3** | **not 5 V** — on a module board this feeds pull-ups on all three signals, and the ESP32's inputs are not 5 V tolerant |
+| GND | GND    | |
+
+These are plain digital pins: not strapping pins, not the flash, not input-only,
+and clear of the panel's SPI. Internal pull-ups are enabled, so a bare encoder
+works without resistors; with nothing connected the pins idle high and the
+firmware sees no input at all. What the knob does is under *Rotary knob* below.
+
 ## Build and flash
 
 ```bash
@@ -96,6 +113,41 @@ back after a power cut.
 Writes are debounced by two seconds rather than applied per change — OTA
 progress alone calls `setMessage()` about a hundred times per update, and
 coalescing keeps that to a single flash write.
+
+### Rotary knob
+
+Press and turn, no phone needed. It calls the same functions as the commands, so
+it can never disagree with the web page.
+
+**Turn** opens a menu on the panel — `CLOCK · WATCH · TIMER · TEXT · BRIGHT ·
+STYLE · OFF` — starting from the current mode. **Click** selects. It closes on its
+own after 5 s of nothing, with no change; **long-press** cancels at once.
+
+| Menu item | Click does |
+|---|---|
+| CLOCK / WATCH / TEXT | switch to that mode (WATCH only *shows* the stopwatch, it doesn't start it) |
+| TIMER | adjust the duration, 1–90 min (steps widen as it grows); click keeps it, then click again to start |
+| BRIGHT | turn to set 0–15; click keeps it, long-press undoes it |
+| STYLE | turn to cycle the clock layouts, live on the clock itself; click keeps, long-press undoes |
+| OFF | blank the panel. Any input wakes it, and does nothing else |
+
+**With no menu open**, a click does the obvious thing for the current mode:
+
+| Mode | Click | Long press |
+|---|---|---|
+| Clock | start the stopwatch immediately, from zero (one already running is just shown, never reset) | — |
+| Stopwatch | start / stop | reset; if already at zero, back to the clock |
+| Timer | start / stop (a finished timer restarts) | reset; if already full, back to the clock |
+| Text | — | back to the clock |
+
+If the knob turns the wrong way, `knob reverse on` — no rewiring. Encoders differ
+in how many pin edges make one click: if it takes **two** clicks to register
+one, try `knob steps 2` (or `1`); if **one** click registers twice, use
+`knob steps 4`, the default. Both settings persist.
+
+`knob` on its own reports whether the wiring is alive: `edges` and `detents` move
+as you turn it, and `sw=down` while the switch is held. `knob cw`, `ccw`, `click`
+and `long` drive the whole interface with no knob attached.
 
 ## Display modes
 

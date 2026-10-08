@@ -10,6 +10,8 @@
 #include "sleepsched.h"
 #include "buildinfo.h"
 #include "blesrv.h"
+#include "encoder.h"
+#include "knobui.h"
 
 #define LF "\n"
 
@@ -55,6 +57,7 @@ static const char *stageName(uint32_t s) {
     case 5:  return "Sleep::tick";
     case 6:  return "Ble::tick";
     case 7:  return "serial-read";
+    case 8:  return "Knob::tick";
     default: return "(none)";
   }
 }
@@ -132,6 +135,8 @@ void setup() {
   Ota::begin();     // rollback check; ArduinoOTA starts once WiFi is up
   Sleep::begin();   // load the saved off/dim schedule
   Ble::begin();     // retry on rev 3 silicon - see config.h
+  KnobUi::begin();
+  Encoder::begin(); // knob pins + interrupts; harmless with nothing wired up
 
   Serial.printf("TCP port %d. Type 'help'.\n", TCP_PORT);
 }
@@ -185,6 +190,8 @@ void loop() {
       serialBuf += c;
     }
   }
+
+  stage(8); Encoder::tick(); KnobUi::tick();
 
   const uint32_t iterUs = micros() - iterStart;
   if (iterUs > worstUs) worstUs = iterUs;

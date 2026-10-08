@@ -21,6 +21,29 @@
 #define PANEL_COLUMNS   (8 * MAX_DEVICES)
 
 // ---------------------------------------------------------------------------
+// Rotary encoder with push switch (KY-040 style). What it does is in knobui.h.
+//
+// WIRING: CLK=GPIO32, DT=GPIO33, SW=GPIO25, "+" to 3V3 (NOT 5V - on a module
+// board that pin feeds pull-ups on all three signals, and the ESP32 inputs are
+// not 5V tolerant), GND to GND.
+//
+// These three are plain digital pins: not strapping pins (0/2/5/12/15), not the
+// flash (6-11), not input-only (34-39, which have no internal pull-up), and not
+// the panel's SPI (23/18/5). Internal pull-ups are enabled, so a bare encoder
+// with no resistors works too; a module with its own 10k pull-ups just
+// overrides them. With nothing connected the pins idle high and no events fire.
+//
+// Direction and detent size vary between encoders and are tuned at runtime with
+// `knob reverse on|off` and `knob steps 1|2|4` rather than by editing this file.
+// ---------------------------------------------------------------------------
+#ifndef ENABLE_ENCODER
+#define ENABLE_ENCODER  1
+#endif
+#define ENC_PIN_CLK     32
+#define ENC_PIN_DT      33
+#define ENC_PIN_SW      25
+
+// ---------------------------------------------------------------------------
 // Networking
 // ---------------------------------------------------------------------------
 #define TCP_PORT                23
