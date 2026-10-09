@@ -184,11 +184,18 @@ static String formatTimer() {
 static String formatStopwatch() {
   const uint32_t ms  = swElapsedMs();
   const uint32_t sec = ms / 1000;
-  char out[16];
-  if (sec < 100) snprintf(out, sizeof(out), "%lu.%02lu", (unsigned long)sec,
-                          (unsigned long)((ms % 1000) / 10));
-  else           snprintf(out, sizeof(out), "%lu:%02lu", (unsigned long)(sec / 60),
-                          (unsigned long)(sec % 60));
+  const unsigned long cs = (ms % 1000) / 10;
+  char out[20];
+  // Centiseconds stay on screen once minutes appear: "59.99" -> "1:00.00".
+  //
+  // The switch used to be at 100 s with the hundredths dropped, because the
+  // 5-wide digits could not hold "1:00.00" in 32 columns (it needs 33). With the
+  // fifth module there is room: M:SS.cc is 33 columns and MM:SS.cc is 39 of 40.
+  // Past 99 minutes it no longer fits at that size, and buildBigDigits() falls
+  // back to the narrow digits on its own - as it does on a 4-module panel.
+  if (sec < 60) snprintf(out, sizeof(out), "%lu.%02lu", (unsigned long)sec, cs);
+  else          snprintf(out, sizeof(out), "%lu:%02lu.%02lu", (unsigned long)(sec / 60),
+                         (unsigned long)(sec % 60), cs);
   return String(out);
 }
 

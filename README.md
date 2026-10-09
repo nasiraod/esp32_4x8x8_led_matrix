@@ -153,8 +153,10 @@ and `long` drive the whole interface with no knob attached.
 
 **Text** — auto-scrolls only when the message exceeds 32 columns.
 
-**Stopwatch** — `SS.hh` under 100 s, then `M:SS`. Timing comes from `millis()`
-deltas, so display rate never affects accuracy.
+**Stopwatch** — `SS.hh` under a minute, then `M:SS.hh` (up to `99:59.99` in the
+tall digits on the 40-column panel; past that, or on a 4-module panel, the
+narrow digits take over). Timing comes from `millis()` deltas, so display rate
+never affects accuracy.
 
 **Timer** — counts down and shows `DONE`, blinking for the first 30 s. `M:SS`
 above a minute, `SS.h` below it. It keeps running in the background if you
