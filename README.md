@@ -31,24 +31,46 @@ only 20% of each cycle, roughly a fifth of what level 0 used to be. Levels
 1-15 are plain hardware intensity, exactly as before, so the top end is
 unchanged.
 
-`bright floor` shows the setting and what the firmware has actually measured:
-
 ```
-bright floor                -> bright floor 20% @1000Hz level0=pwm lit=20.9% toggles=78693 missed=70
+bright floor                -> bright floor 20% @1000Hz level0=pwm lit=20.1% toggles=84937
 bright floor 10             -> dimmer still (5-100; 100 turns the software dimming off)
 bright floor 20 500         -> and/or change the switching rate (200-4000 Hz)
+bright floor stats          -> how late each edge was (add "reset" to start a new window)
 ```
 
-`lit=` is measured by the firmware, not computed from the setting: it tracks
-the target to within a point or so (about 1 higher, from the time the SPI
-write takes), and drifts up a little while the panel is redrawing fast.
-Settings persist.
+Settings persist. The switching starts 15 s after boot, not at boot: it is a
+saved setting running interrupt-and-task code, so were it ever to crash the
+board it would otherwise crash it again on every boot, before WiFi is up. Held
+off, the board still comes up and answers `bright floor 100`.
 
-**Judge it by eye.** If you see flicker, shimmering bands, or uneven rows at
-level 0, try a different `hz`. The switching beats against the chip's own
-internal scan, whose rate is not known, so no single frequency is guaranteed
-clean on every panel. Flicker from a bad frequency is the likeliest
-side effect of this feature, and it can only be judged by looking.
+**Why it is built the way it is.** The first version drove the edges from
+`esp_timer`, whose callbacks run on core 0 - the core WiFi runs on. Measured, a
+15 s idle window had 362 edges at least 0.8 ms late (worst 3.2 ms), and a loaded
+one 1531 (worst 6.3 ms). A late "off" edge leaves the panel lit several times
+longer than intended and a late "on" edge leaves a dark gap: irregular flicker,
+even though the *average* brightness was right. Now a hardware timer interrupt
+wakes a high-priority task on the loop's core, and the SPI lock is held only for
+the flush itself. Same loads, measured again:
+
+| | before | now |
+|---|---|---|
+| idle, 15 s: edges >= 0.8 ms late | 362 | 0 |
+| idle: worst edge | 3203 us | 73 us |
+| WiFi + scrolling, 25 s: edges >= 0.8 ms late | 1531 | 0 |
+| loaded: worst edge | 6267 us | 396 us |
+
+The remaining ~1% of edges that are 0.2-0.4 ms late happen only while the panel
+is being redrawn: the display flush holds the SPI bus for about that long.
+Static content has none.
+
+**What this does not fix, and cannot be measured from the board.** The MAX7219
+halts its scan oscillator in shutdown, and its datasheet says it typically takes
+under 250 us to come back out. At the default (20% of 1 ms) the lit phase is
+200 us - shorter than that - so the chip may not light fully or evenly in each
+pulse. That would show as flicker or uneven rows even with perfect timing. If it
+does, lengthen the lit phase: lit time is `pct x (1000 / hz)` ms, so
+`bright floor 20 500` is 400 us and `bright floor 20 250` is 800 us, at the
+price of a slower switching rate. Only looking at the panel can settle it.
 
 ### Rotary encoder (optional)
 

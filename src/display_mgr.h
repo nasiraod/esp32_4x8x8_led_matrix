@@ -90,7 +90,7 @@ uint8_t  floorPct();
 uint16_t floorHz();
 bool     dimActive();        // the switching is running right now
 uint32_t dimToggles();       // diagnostics: switch events since boot
-uint32_t dimMissed();        //   ...and how often the bus was busy and it had to retry
+String   dimStats(bool reset);   // edge-lateness histogram, one line
 float    dimLitPercent();    // MEASURED lit fraction since it started (-1 if not running)
 
 void   setClockFormat(const String &f);   // also switches to CLK_CUSTOM

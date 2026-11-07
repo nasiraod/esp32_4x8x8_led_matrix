@@ -362,6 +362,9 @@ String handle(const String &raw) {
     splitRaw(rest, bsub, barg);
     bsub.toLowerCase();
     if (bsub == "floor") {
+      if (barg == "stats" || barg == "stats reset") {
+        return String("bright floor ") + Display::dimStats(barg == "stats reset");
+      }
       if (!barg.isEmpty()) {
         String pTok, hTok;
         splitRaw(barg, pTok, hTok);
@@ -380,7 +383,7 @@ String handle(const String &raw) {
       out += Display::dimActive() ? "pwm" : "idle";
       const float lit = Display::dimLitPercent();
       if (lit >= 0) out += " lit=" + String(lit, 1) + "%";
-      out += " toggles=" + String(Display::dimToggles()) + " missed=" + String(Display::dimMissed());
+      out += " toggles=" + String(Display::dimToggles());
       return out;
     }
 

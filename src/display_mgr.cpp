@@ -6,6 +6,7 @@
 #include <time.h>
 #include <Preferences.h>
 #include <esp_timer.h>
+#include <driver/gptimer.h>
 
 namespace Display {
 
@@ -150,83 +151,161 @@ struct HwLock {
 
 static uint8_t            g_floorPct   = 20;      // % of each cycle lit at level 0 (100 = off)
 static uint16_t           g_floorHz    = 1000;
-static esp_timer_handle_t g_pwmTimer   = nullptr;
 static volatile bool      g_pwmWanted  = false;   // level 0, screen on, floor enabled
 static bool               g_pwmShown   = true;    // what the chip was last told; under g_hwMux
 static volatile uint32_t  g_pwmToggles = 0;
-static volatile uint32_t  g_pwmMissed  = 0;       // lock busy, retried
-static int64_t            g_pwmEdgeAt  = 0;       // when the edge being handled was due (esp_timer us)
+
+// Where the edges come from. A hardware timer interrupt (so edge TIMING does not
+// depend on any task being scheduled) wakes a high-priority task pinned to the
+// loop's core, which does the SPI write.
+//
+// The first version used esp_timer, whose callbacks run in a task on core 0 -
+// the core WiFi and BLE run on. Measured on the panel, a 15 s idle window had 362
+// edges at least 0.8 ms late (worst 3.2 ms) and a loaded one 1531 (worst 6.3 ms).
+// A late "off" edge leaves the panel lit for several times its 0.2 ms; a late "on"
+// leaves a dark gap. That is the irregular flicker.
+static gptimer_handle_t   g_gpt         = nullptr;
+static TaskHandle_t       g_pwmTask     = nullptr;
+static bool               g_gptRunning  = false;
+static volatile uint32_t  s_onUs        = 200;     // read by the ISR
+static volatile uint32_t  s_offUs       = 800;
+static volatile bool      s_isrOn       = true;    // state the ISR last asked for
+static volatile uint64_t  s_edgeDue     = 0;       // gptimer count at which the latest edge was due
 
 // Measured, not assumed: how long the chip has really been lit since the
-// switching started. Edges are late whenever the timer task is kept waiting
-// (WiFi shares its core), so the configured percentage is only a target.
-// Written under g_hwMux, read under it.
+// switching started. Written under g_hwMux, read under it.
 static int64_t            g_pwmStartedAt = 0;
 static int64_t            g_pwmLitSince  = 0;     // when the current lit phase began
 static uint64_t           g_pwmLitUs     = 0;     // completed lit phases, summed
 
-// Shortest on or off interval worth attempting: one SPI write to five chips is
-// about 10us, and a timer callback has jitter on top of that.
+// How late each edge actually was, against when it was due. The average lit
+// fraction can look perfect while individual edges wander - and wandering is
+// what the eye sees as flicker. Buckets: <50, <100, <200, <400, <800, >=800 us.
+#define LATE_BUCKETS 6
+static uint32_t           g_late[LATE_BUCKETS];
+static uint32_t           g_lateMax = 0;
+
+static inline void recordLate(int64_t us) {
+  if (us < 0) us = 0;
+  const uint32_t u = (uint32_t)us;
+  const int b = u < 50 ? 0 : u < 100 ? 1 : u < 200 ? 2 : u < 400 ? 3 : u < 800 ? 4 : 5;
+  g_late[b]++;
+  if (u > g_lateMax) g_lateMax = u;
+}
+
+// Shortest on or off interval worth attempting.
+//
+// The MAX7219 halts its scan oscillator in shutdown and its datasheet gives
+// "typically less than 250 us" to come back out of it, so a lit phase shorter
+// than that may not light the display fully, or evenly. 60 us is the floor for
+// the SPI write and interrupt latency; the real constraint is that one.
 #define PWM_MIN_PHASE_US 60UL
 
 static uint32_t pwmPeriodUs() { return 1000000UL / g_floorHz; }
 static uint32_t pwmOnUs()     { return pwmPeriodUs() * g_floorPct / 100; }
 static uint32_t pwmOffUs()    { return pwmPeriodUs() - pwmOnUs(); }
 
-static void pwmCallback(void *) {
-  if (!g_pwmWanted) return;                       // stopped: do not reschedule
+// Timer interrupt: one-shot alarms, each re-armed from the one before it so the
+// period does not accumulate any latency. Does no SPI and takes no lock - it only
+// says what the next state should be and wakes the task.
+static bool IRAM_ATTR pwmAlarmIsr(gptimer_handle_t t, const gptimer_alarm_event_data_t *ev, void *) {
+  const bool nowOn = !s_isrOn;
+  s_isrOn   = nowOn;
+  s_edgeDue = ev->alarm_value;
 
-  if (!g_hwMux || xSemaphoreTake(g_hwMux, 0) != pdTRUE) {
-    g_pwmMissed = g_pwmMissed + 1;
-    esp_timer_start_once(g_pwmTimer, 100);
-    return;
-  }
-  // Re-check under the lock: setScreen() may have blanked the panel, or the
-  // level may have changed, while we were waiting for it.
-  if (!g_pwmWanted || !g_screen) {
-    xSemaphoreGive(g_hwMux);
-    return;
-  }
-  const int64_t edgeAt = esp_timer_get_time();
-  g_pwmShown = !g_pwmShown;
-  mx.control(MD_MAX72XX::SHUTDOWN, g_pwmShown ? MD_MAX72XX::OFF : MD_MAX72XX::ON);
-  if (g_pwmShown) g_pwmLitSince = edgeAt;
-  else            g_pwmLitUs   += (uint64_t)(edgeAt - g_pwmLitSince);
-  g_pwmToggles = g_pwmToggles + 1;
-  const uint32_t phase = g_pwmShown ? pwmOnUs() : pwmOffUs();
-  xSemaphoreGive(g_hwMux);
+  const uint32_t phase = nowOn ? s_onUs : s_offUs;
+  uint64_t next = ev->alarm_value + phase;
+  if (next <= ev->count_value + 2)               // fell behind: resync, do not burst to catch up
+    next = ev->count_value + phase;
 
-  // Schedule the next edge against when this one was DUE, not when it ran.
-  // Timing each phase from the end of the previous callback adds the dispatch
-  // and SPI time to every phase: measured at 1731 edges/s where 2000 was
-  // expected, which stretches the cycle ~15% and turns a 20% duty into ~23%.
-  const int64_t now = esp_timer_get_time();
-  g_pwmEdgeAt += phase;
-  int64_t delay = g_pwmEdgeAt - now;
-  if (delay < 10) {                      // stalled badly: resync, do not burst to catch up
-    g_pwmEdgeAt = now + phase;
-    delay = phase;
+  gptimer_alarm_config_t cfg = {};
+  cfg.alarm_count = next;
+  gptimer_set_alarm_action(t, &cfg);
+
+  BaseType_t woken = pdFALSE;
+  xTaskNotifyFromISR(g_pwmTask, nowOn ? 1u : 2u, eSetValueWithOverwrite, &woken);
+  return woken == pdTRUE;
+}
+
+static void pwmRefresh();                        // defined below; the task calls it on startup
+
+// The switching does not start until the board has been up this long.
+//
+// It is a persisted setting running interrupt-and-task code, so a bug in it
+// that crashed the board would crash it again on every boot - before WiFi is
+// even up, leaving only a cable. Held off, a crashing build still comes up,
+// joins the network, and answers `bright floor 100` before it can re-trigger.
+#define PWM_ARM_AFTER_MS 15000UL
+static volatile bool g_pwmArmed = false;
+
+// Does the SPI write for each edge. The notification carries the LATEST wanted
+// state, so if edges pile up (the bus was busy) it jumps straight to where it
+// should be instead of replaying them.
+static void pwmTaskFn(void *) {
+  // Created here, not in begin(), so the interrupt is allocated on THIS task's
+  // core - the one that is not running WiFi.
+  gptimer_config_t gc = {};
+  gc.clk_src       = GPTIMER_CLK_SRC_DEFAULT;
+  gc.direction     = GPTIMER_COUNT_UP;
+  gc.resolution_hz = 1000000;                    // 1 tick = 1 us
+  gptimer_new_timer(&gc, &g_gpt);
+  gptimer_event_callbacks_t cbs = {};
+  cbs.on_alarm = pwmAlarmIsr;
+  gptimer_register_event_callbacks(g_gpt, &cbs, nullptr);
+  gptimer_enable(g_gpt);
+  pwmRefresh();                                  // the level may already be 0
+
+  for (;;) {
+    uint32_t v = 0;
+    xTaskNotifyWait(0, 0xFFFFFFFFUL, &v, portMAX_DELAY);
+    if (v != 1 && v != 2) continue;
+
+    HwLock lock;                                  // priority inheritance keeps this short
+    if (!g_pwmWanted || !g_screen) continue;      // stopped while we waited
+
+    uint64_t tick = 0;
+    gptimer_get_raw_count(g_gpt, &tick);
+    recordLate((int64_t)(tick - s_edgeDue));
+
+    const bool on = (v == 1);
+    if (on == g_pwmShown) continue;               // already there (edges coalesced)
+    const int64_t edgeAt = esp_timer_get_time();
+    g_pwmShown = on;
+    mx.control(MD_MAX72XX::SHUTDOWN, on ? MD_MAX72XX::OFF : MD_MAX72XX::ON);
+    if (on) g_pwmLitSince = edgeAt;
+    else    g_pwmLitUs   += (uint64_t)(edgeAt - g_pwmLitSince);
+    g_pwmToggles = g_pwmToggles + 1;
   }
-  esp_timer_start_once(g_pwmTimer, (uint64_t)delay);
 }
 
 // Start or stop the switching to match the current level/screen/floor. Safe to
 // call at any time and from any task; calling it when nothing changed is a no-op.
 static void pwmRefresh() {
-  if (!g_pwmTimer) return;                        // Display::begin() has not run yet
-  const bool want = g_intensity == 0 && g_screen && g_floorPct < 100;
+  if (!g_gpt) return;                             // the task has not finished starting
+  const bool want = g_pwmArmed && g_intensity == 0 && g_screen && g_floorPct < 100;
   if (want) {
-    if (!g_pwmWanted) {
-      const int64_t t = esp_timer_get_time();
-      g_pwmEdgeAt = t + 100;                      // first edge
-      HwLock lock;
-      g_pwmStartedAt = g_pwmLitSince = t;         // the chip is lit as it starts
-      g_pwmLitUs     = 0;
+    s_onUs  = pwmOnUs();
+    s_offUs = pwmOffUs();
+    if (!g_gptRunning) {
+      {
+        HwLock lock;
+        const int64_t t = esp_timer_get_time();
+        g_pwmStartedAt = g_pwmLitSince = t;       // the chip is lit as it starts
+        g_pwmLitUs     = 0;
+        g_pwmShown     = true;
+      }
+      s_isrOn = true;
+      g_pwmWanted = true;
+      gptimer_set_raw_count(g_gpt, 0);
+      gptimer_alarm_config_t ac = {};
+      ac.alarm_count = s_onUs;                    // end of the first lit phase
+      gptimer_set_alarm_action(g_gpt, &ac);
+      gptimer_start(g_gpt);
+      g_gptRunning = true;
     }
-    g_pwmWanted = true;
-    esp_timer_start_once(g_pwmTimer, 100);        // already running -> harmless error
-  } else if (g_pwmWanted) {
+  } else if (g_gptRunning || g_pwmWanted) {
     g_pwmWanted = false;
+    if (g_gptRunning) { gptimer_stop(g_gpt); g_gptRunning = false; }
     // Leave the panel in the state the rest of the code believes it is in,
     // not whichever half of a cycle it was caught in.
     HwLock lock;
@@ -671,7 +750,6 @@ static inline uint8_t bitrev8(uint8_t v) {
 // Blit a 32-column window starting at `offset` into the panel.
 static void blit(int32_t offset) {
   if (!g_screen) return;      // drivers are in shutdown; nothing to send
-  HwLock hwLock;              // the dimming timer shares this SPI bus
 
   uint8_t barCols = 0;
   // The bar lives on row 7, which the 8-row digits occupy - so it is drawn
@@ -710,8 +788,14 @@ static void blit(int32_t offset) {
 
     mx.setColumn(phys, g_flip ? bitrev8(v) : v);
   }
-  mx.control(MD_MAX72XX::UPDATE, MD_MAX72XX::ON);
-  mx.update();
+  // Only this part uses the SPI bus: the column writes above go to RAM because
+  // updates are disabled, and enabling them is what flushes. The lock is held
+  // for just that, so the dimming edges are never kept waiting for long.
+  {
+    HwLock lock;
+    mx.control(MD_MAX72XX::UPDATE, MD_MAX72XX::ON);
+    mx.update();
+  }
 }
 
 static int32_t staticOffset() {
@@ -796,11 +880,10 @@ void begin() {
     Serial.println(F("[disp] screen is OFF (saved) - send 'screen on' to wake it"));
   g_dirty = true;
 
-  esp_timer_create_args_t pwmArgs = {};
-  pwmArgs.callback = pwmCallback;
-  pwmArgs.name     = "dimpwm";
-  esp_timer_create(&pwmArgs, &g_pwmTimer);
-  pwmRefresh();
+  // On the core this runs on (the loop's), not the one WiFi uses. Priority is
+  // above everything that shares that core, so an edge is never kept waiting.
+  xTaskCreatePinnedToCore(pwmTaskFn, "dimpwm", 3072, nullptr, 22, &g_pwmTask,
+                          xPortGetCoreID());
 }
 
 void tick() {
@@ -821,6 +904,8 @@ void tick() {
   if (g_alertActive && (int32_t)(now - g_alertUntil) >= 0) endAlert();
 
   if (g_saveDirty && (int32_t)(now - g_saveAt) >= 0) saveSettings();
+
+  if (!g_pwmArmed && now > PWM_ARM_AFTER_MS) { g_pwmArmed = true; pwmRefresh(); }
 
   // Re-evaluate content at 20 Hz - ample for hundredths on the stopwatch.
   if ((int32_t)(now - g_nextEval) >= 0) {
@@ -995,6 +1080,8 @@ bool setFloor(uint8_t pct, uint16_t hz) {
     g_floorHz      = hz;
     g_pwmStartedAt = g_pwmLitSince = esp_timer_get_time();
     g_pwmLitUs     = 0;
+    for (int i = 0; i < LATE_BUCKETS; i++) g_late[i] = 0;
+    g_lateMax = 0;
   }
   markSave();
   pwmRefresh();               // starts, stops, or (already running) takes effect next phase
@@ -1004,10 +1091,24 @@ uint8_t  floorPct()   { return g_floorPct; }
 uint16_t floorHz()    { return g_floorHz; }
 bool     dimActive()  { return g_pwmWanted; }
 uint32_t dimToggles() { return g_pwmToggles; }
-uint32_t dimMissed()  { return g_pwmMissed; }
 
 // Percent of time actually lit since the switching last started, or -1 if it is
 // not running. Compare with floorPct(): the gap is the timer's jitter.
+// Edge-lateness histogram as one line; optionally clears it so a measurement
+// window can be started and read back.
+String dimStats(bool reset) {
+  HwLock lock;
+  uint32_t total = 0;
+  for (int i = 0; i < LATE_BUCKETS; i++) total += g_late[i];
+  String s = String("edges=") + String(total) +
+             " late<50us=" + String(g_late[0]) + " <100=" + String(g_late[1]) +
+             " <200=" + String(g_late[2]) + " <400=" + String(g_late[3]) +
+             " <800=" + String(g_late[4]) + " >=800=" + String(g_late[5]) +
+             " max=" + String(g_lateMax) + "us";
+  if (reset) { for (int i = 0; i < LATE_BUCKETS; i++) g_late[i] = 0; g_lateMax = 0; }
+  return s;
+}
+
 float dimLitPercent() {
   if (!g_pwmWanted) return -1.0f;
   HwLock lock;
