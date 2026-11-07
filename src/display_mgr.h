@@ -80,6 +80,19 @@ uint16_t speed();
 void    setIntensity(uint8_t v);
 uint8_t intensity();
 
+// Level 0 is dimmed below the MAX7219's hardware minimum by switching the chip
+// off and on quickly: lit for `pct` percent (5-100, where 100 disables it) of
+// each cycle at `hz` (200-4000). Levels 1-15 are unaffected. Persisted. Returns
+// false for values out of range, or ones that would make a phase too short to
+// time reliably.
+bool     setFloor(uint8_t pct, uint16_t hz);
+uint8_t  floorPct();
+uint16_t floorHz();
+bool     dimActive();        // the switching is running right now
+uint32_t dimToggles();       // diagnostics: switch events since boot
+uint32_t dimMissed();        //   ...and how often the bus was busy and it had to retry
+float    dimLitPercent();    // MEASURED lit fraction since it started (-1 if not running)
+
 void   setClockFormat(const String &f);   // also switches to CLK_CUSTOM
 String clockFormat();
 

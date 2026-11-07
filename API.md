@@ -99,7 +99,8 @@ itself contain spaces.
 | Align | `align left\|center\|right` | Text justification. **No bare-query form.** | `align left` → `OK align left` |
 | Font | `font [normal\|narrow]` | `normal` = full 5×7 ASCII; `narrow` = 3×8 caps-only, ~34% narrower. Bare: query (format differs — see note below). | `font` → `font=normal (normal\|narrow; narrow is 3x8 uppercase)` |
 | Speed | `speed <ms>` | Scroll step interval, range **5–1000**. ⚠️ **No real bare-query form** — see §6 gotcha. | `speed 40` → `OK speed 40` |
-| Brightness | `bright <0-15>` / `brightness <0-15>` | Panel intensity. ⚠️ **Bare `bright` sets it to 0** — see §6 gotcha, this is not a query. | `bright 8` → `OK bright 8` |
+| Brightness | `bright <0-15>` / `brightness <0-15>` | Panel intensity. Levels 1-15 are hardware intensity; **level 0 is additionally dimmed in software** below the chip's minimum (see `bright floor`). ⚠️ **Bare `bright` sets it to 0** — see §6 gotcha, this is not a query. | `bright 8` → `OK bright 8` |
+| Brightness floor | `bright floor [<5-100> [<hz>]]` | How dim level 0 is: lit for `<5-100>`% of each cycle (default 20; **100 turns the software dimming off**) at `<hz>` (200-4000, default 1000). Persisted. Bare `bright floor` is a **query** and does not change brightness — it is the one safe bare form under `bright`. Rejects a combination that would make an on or off phase shorter than 60 µs. | `bright floor` → `bright floor 20% @1000Hz level0=pwm lit=20.9% toggles=78693 missed=70` |
 | Screen | `screen on\|off\|toggle` | MAX7219 hardware shutdown (true dark, not just intensity 0). Bare `screen` is a harmless no-op that reports current state with an `OK` prefix. | `screen off` → `OK screen off` |
 | Flip | `flip on\|off\|toggle` | 180° rotation, for upside-down mounting. Bare `flip` is a no-op status report (same shape as `screen`). | `flip on` → `OK flip on` |
 | Mirror | `mirror on\|off` | Panel wiring compensation; not normally needed. **No bare-query form** (unlike `flip`). | `mirror off` → `OK mirror off` |
@@ -373,7 +374,7 @@ re-check `build`," not as a protocol error.
     nothing): `screen`, `flip`.
   - Bare input **errors**: `scroll`, `align`, `mirror`, `sw`, `text`,
     `clock font`, `speed` (coincidentally, per above).
-  - Bare input is **dangerous**: `bright` (sets to 0 — see above).
+  - Bare input is **dangerous**: `bright` (sets to 0 — see above). `bright floor` bare is safe: it is parsed before the number, and only reports.
 
   When scripting against this device, always pass an explicit argument
   unless you have specifically confirmed the bare behavior of that command

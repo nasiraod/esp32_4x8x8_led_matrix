@@ -22,6 +22,34 @@ until it doesn't. A 74AHCT125 buffer (or MAX7221 modules) is the correct fix.
 Four modules at full brightness can pull well over an amp, so power the panel
 from its own supply rather than the ESP32's regulator.
 
+### Brightness below the hardware minimum
+
+The MAX7219's brightness register stops at 0, which is still 1/32 duty (about
+3% of full) - nothing in the chip is dimmer. So **level 0 is dimmed in
+software**: the chip is switched off and on 1000 times a second and lit for
+only 20% of each cycle, roughly a fifth of what level 0 used to be. Levels
+1-15 are plain hardware intensity, exactly as before, so the top end is
+unchanged.
+
+`bright floor` shows the setting and what the firmware has actually measured:
+
+```
+bright floor                -> bright floor 20% @1000Hz level0=pwm lit=20.9% toggles=78693 missed=70
+bright floor 10             -> dimmer still (5-100; 100 turns the software dimming off)
+bright floor 20 500         -> and/or change the switching rate (200-4000 Hz)
+```
+
+`lit=` is measured by the firmware, not computed from the setting: it tracks
+the target to within a point or so (about 1 higher, from the time the SPI
+write takes), and drifts up a little while the panel is redrawing fast.
+Settings persist.
+
+**Judge it by eye.** If you see flicker, shimmering bands, or uneven rows at
+level 0, try a different `hz`. The switching beats against the chip's own
+internal scan, whose rate is not known, so no single frequency is guaranteed
+clean on every panel. Flicker from a bad frequency is the likeliest
+side effect of this feature, and it can only be judged by looking.
+
 ### Rotary encoder (optional)
 
 A KY-040 style encoder with a push switch gives the panel a physical control.
@@ -85,7 +113,8 @@ scroll on|off|auto              auto = scroll only when wider than 32 columns
 align left|center|right
 font normal|narrow              normal = 5x7 full ASCII; narrow = 3x8
 speed <ms>                      scroll step, 5-1000
-bright <0-15>
+bright <0-15>                  0 is software-dimmed below the chip's minimum
+bright floor [<5-100> [hz]]    how dim level 0 is (default 20 1000); 100 = off
 screen on|off|toggle            MAX7219 shutdown - genuinely dark
 sleep HH:MM HH:MM [dim]         blank (or dim to 0-15) between two times
 sleep off                       disable the schedule
@@ -106,7 +135,7 @@ status | help | reboot
 ```
 
 **Everything persists.** Mode, message, font, alignment, scrolling, speed,
-brightness, clock style and format, flip, screen state, timer duration, the
+brightness (and the level-0 floor), clock style and format, flip, screen state, timer duration, the
 sleep schedule, timezone and WiFi credentials are all stored in NVS and come
 back after a power cut.
 

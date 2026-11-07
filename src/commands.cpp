@@ -119,7 +119,7 @@ static String helpText() {
     "alert <time> [flash <speed-ms>] <msg>|off | flash <speed-ms> <msg>|off | "
     "ble [on|off] | knob [cw|ccw|click|long|steps 1|2|4|reverse on|off] | "
     "scroll on|off|auto | align left|center|right | font normal|narrow | "
-    "speed <ms> | bright <0-15> | "
+    "speed <ms> | bright <0-15>|floor [<5-100> [hz]] | "
     "screen on|off|toggle | sleep HH:MM HH:MM [dim]|off | "
     "flip on|off | mirror on|off | hw <0-7> | "
     "sw start|stop|toggle|reset | timer <5m|90s|MM:SS>|start|stop|reset | "
@@ -356,6 +356,34 @@ String handle(const String &raw) {
   }
 
   if (verb == "bright" || verb == "brightness") {
+    // `bright floor` tunes how dim level 0 is. Checked first, because the
+    // toInt() below reads any non-numeric text as 0 - and 0 is a valid level.
+    String bsub, barg;
+    splitRaw(rest, bsub, barg);
+    bsub.toLowerCase();
+    if (bsub == "floor") {
+      if (!barg.isEmpty()) {
+        String pTok, hTok;
+        splitRaw(barg, pTok, hTok);
+        if (!isPlainInt(pTok) || (!hTok.isEmpty() && !isPlainInt(hTok)))
+          return "ERR bright floor <5-100> [hz 200-4000]";
+        const long p = pTok.toInt();
+        const long h = hTok.isEmpty() ? (long)Display::floorHz() : hTok.toInt();
+        if (p < 5 || p > 100)   return "ERR floor percent 5-100 (100 = off)";
+        if (h < 200 || h > 4000) return "ERR floor hz 200-4000";
+        if (!Display::setFloor((uint8_t)p, (uint16_t)h))
+          return "ERR that makes an on or off phase under 60us - lower the percent or the hz";
+      }
+      String out = barg.isEmpty() ? String("bright floor ") : String("OK bright floor ");
+      if (Display::floorPct() >= 100) return out + "off (level 0 = hardware minimum)";
+      out += String(Display::floorPct()) + "% @" + String(Display::floorHz()) + "Hz level0=";
+      out += Display::dimActive() ? "pwm" : "idle";
+      const float lit = Display::dimLitPercent();
+      if (lit >= 0) out += " lit=" + String(lit, 1) + "%";
+      out += " toggles=" + String(Display::dimToggles()) + " missed=" + String(Display::dimMissed());
+      return out;
+    }
+
     const long v = rest.toInt();
     if (v < 0 || v > 15) return "ERR bright 0-15";
     Display::setIntensity((uint8_t)v);

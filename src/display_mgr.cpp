@@ -5,6 +5,7 @@
 #include <SPI.h>
 #include <time.h>
 #include <Preferences.h>
+#include <esp_timer.h>
 
 namespace Display {
 
@@ -120,6 +121,119 @@ static uint32_t g_saveAt     = 0;
 #define SAVE_DELAY_MS 2000UL
 
 static void markSave() { g_saveDirty = true; g_saveAt = millis() + SAVE_DELAY_MS; }
+
+// ---------------------------------------------------------------------------
+// Dimming below the hardware minimum.
+//
+// The MAX7219's intensity register bottoms out at 0, which is still 1/32 duty
+// (about 3% of full). Nothing in the chip goes dimmer, so level 0 is dimmed in
+// software: the chip is repeatedly put into and taken out of SHUTDOWN, and is
+// lit for only g_floorPct percent of each g_floorHz cycle. Levels 1-15 are plain
+// hardware intensity, exactly as before - this only changes what 0 means.
+//
+// The switching has to run on a timer, not in loop(): loop() stalls for
+// milliseconds whenever a setting is written to flash or WiFi is busy, and a
+// stall long enough would show as flicker. That puts a second task on the SPI
+// bus, so EVERY mx call below takes g_hwMux - two writers interleaving on the
+// bus would garble the display.
+//
+// The timer callback only ever TRIES the lock. If the display is mid-update it
+// retries 100us later rather than waiting, so it can never hold up (or deadlock
+// against) the main loop.
+// ---------------------------------------------------------------------------
+static SemaphoreHandle_t g_hwMux = nullptr;
+
+struct HwLock {
+  HwLock()  { if (g_hwMux) xSemaphoreTake(g_hwMux, portMAX_DELAY); }
+  ~HwLock() { if (g_hwMux) xSemaphoreGive(g_hwMux); }
+};
+
+static uint8_t            g_floorPct   = 20;      // % of each cycle lit at level 0 (100 = off)
+static uint16_t           g_floorHz    = 1000;
+static esp_timer_handle_t g_pwmTimer   = nullptr;
+static volatile bool      g_pwmWanted  = false;   // level 0, screen on, floor enabled
+static bool               g_pwmShown   = true;    // what the chip was last told; under g_hwMux
+static volatile uint32_t  g_pwmToggles = 0;
+static volatile uint32_t  g_pwmMissed  = 0;       // lock busy, retried
+static int64_t            g_pwmEdgeAt  = 0;       // when the edge being handled was due (esp_timer us)
+
+// Measured, not assumed: how long the chip has really been lit since the
+// switching started. Edges are late whenever the timer task is kept waiting
+// (WiFi shares its core), so the configured percentage is only a target.
+// Written under g_hwMux, read under it.
+static int64_t            g_pwmStartedAt = 0;
+static int64_t            g_pwmLitSince  = 0;     // when the current lit phase began
+static uint64_t           g_pwmLitUs     = 0;     // completed lit phases, summed
+
+// Shortest on or off interval worth attempting: one SPI write to five chips is
+// about 10us, and a timer callback has jitter on top of that.
+#define PWM_MIN_PHASE_US 60UL
+
+static uint32_t pwmPeriodUs() { return 1000000UL / g_floorHz; }
+static uint32_t pwmOnUs()     { return pwmPeriodUs() * g_floorPct / 100; }
+static uint32_t pwmOffUs()    { return pwmPeriodUs() - pwmOnUs(); }
+
+static void pwmCallback(void *) {
+  if (!g_pwmWanted) return;                       // stopped: do not reschedule
+
+  if (!g_hwMux || xSemaphoreTake(g_hwMux, 0) != pdTRUE) {
+    g_pwmMissed = g_pwmMissed + 1;
+    esp_timer_start_once(g_pwmTimer, 100);
+    return;
+  }
+  // Re-check under the lock: setScreen() may have blanked the panel, or the
+  // level may have changed, while we were waiting for it.
+  if (!g_pwmWanted || !g_screen) {
+    xSemaphoreGive(g_hwMux);
+    return;
+  }
+  const int64_t edgeAt = esp_timer_get_time();
+  g_pwmShown = !g_pwmShown;
+  mx.control(MD_MAX72XX::SHUTDOWN, g_pwmShown ? MD_MAX72XX::OFF : MD_MAX72XX::ON);
+  if (g_pwmShown) g_pwmLitSince = edgeAt;
+  else            g_pwmLitUs   += (uint64_t)(edgeAt - g_pwmLitSince);
+  g_pwmToggles = g_pwmToggles + 1;
+  const uint32_t phase = g_pwmShown ? pwmOnUs() : pwmOffUs();
+  xSemaphoreGive(g_hwMux);
+
+  // Schedule the next edge against when this one was DUE, not when it ran.
+  // Timing each phase from the end of the previous callback adds the dispatch
+  // and SPI time to every phase: measured at 1731 edges/s where 2000 was
+  // expected, which stretches the cycle ~15% and turns a 20% duty into ~23%.
+  const int64_t now = esp_timer_get_time();
+  g_pwmEdgeAt += phase;
+  int64_t delay = g_pwmEdgeAt - now;
+  if (delay < 10) {                      // stalled badly: resync, do not burst to catch up
+    g_pwmEdgeAt = now + phase;
+    delay = phase;
+  }
+  esp_timer_start_once(g_pwmTimer, (uint64_t)delay);
+}
+
+// Start or stop the switching to match the current level/screen/floor. Safe to
+// call at any time and from any task; calling it when nothing changed is a no-op.
+static void pwmRefresh() {
+  if (!g_pwmTimer) return;                        // Display::begin() has not run yet
+  const bool want = g_intensity == 0 && g_screen && g_floorPct < 100;
+  if (want) {
+    if (!g_pwmWanted) {
+      const int64_t t = esp_timer_get_time();
+      g_pwmEdgeAt = t + 100;                      // first edge
+      HwLock lock;
+      g_pwmStartedAt = g_pwmLitSince = t;         // the chip is lit as it starts
+      g_pwmLitUs     = 0;
+    }
+    g_pwmWanted = true;
+    esp_timer_start_once(g_pwmTimer, 100);        // already running -> harmless error
+  } else if (g_pwmWanted) {
+    g_pwmWanted = false;
+    // Leave the panel in the state the rest of the code believes it is in,
+    // not whichever half of a cycle it was caught in.
+    HwLock lock;
+    mx.control(MD_MAX72XX::SHUTDOWN, g_screen ? MD_MAX72XX::OFF : MD_MAX72XX::ON);
+    g_pwmShown = true;
+  }
+}
 
 // True while the rendered content contains a multi-frame icon, so tick() knows
 // to keep redrawing it.
@@ -557,6 +671,7 @@ static inline uint8_t bitrev8(uint8_t v) {
 // Blit a 32-column window starting at `offset` into the panel.
 static void blit(int32_t offset) {
   if (!g_screen) return;      // drivers are in shutdown; nothing to send
+  HwLock hwLock;              // the dimming timer shares this SPI bus
 
   uint8_t barCols = 0;
   // The bar lives on row 7, which the 8-row digits occupy - so it is drawn
@@ -634,6 +749,8 @@ static void saveSettings() {
   g_prefs.putULong("tmdur",    g_tmDuration);
   g_prefs.putString("clkfmt",  g_clockFmt);
   if (g_messageSet) g_prefs.putString("msg", g_message);
+  g_prefs.putUChar("flrpct", g_floorPct);
+  g_prefs.putUShort("flrhz", g_floorHz);
   g_prefs.putUShort("flashms", g_permFlash);   // the permanent setting only - an
                                                 // active alert's own flash speed
                                                 // is deliberately never persisted
@@ -661,12 +778,16 @@ void begin() {
   g_clockFmt   = g_prefs.getString("clkfmt", g_clockFmt);
   g_tmDuration = g_prefs.getULong("tmdur", g_tmDuration);
   g_tmRemain   = g_tmDuration;
+  const uint8_t  fp = g_prefs.getUChar("flrpct", 20);
+  const uint16_t fh = g_prefs.getUShort("flrhz", 1000);
+  if (fp >= 5 && fp <= 100 && fh >= 200 && fh <= 4000) { g_floorPct = fp; g_floorHz = fh; }
   g_permFlash  = g_prefs.getUShort("flashms", 0);
   g_flashSpeed = g_permFlash;   // no alert is active yet at boot
 
   const String saved = g_prefs.getString("msg", "");
   if (saved.length()) { g_message = saved; g_messageSet = true; }
 
+  g_hwMux = xSemaphoreCreateMutex();
   mx.begin();
   mx.control(MD_MAX72XX::INTENSITY, g_intensity);
   mx.control(MD_MAX72XX::SHUTDOWN, g_screen ? MD_MAX72XX::OFF : MD_MAX72XX::ON);
@@ -674,6 +795,12 @@ void begin() {
   if (!g_screen)
     Serial.println(F("[disp] screen is OFF (saved) - send 'screen on' to wake it"));
   g_dirty = true;
+
+  esp_timer_create_args_t pwmArgs = {};
+  pwmArgs.callback = pwmCallback;
+  pwmArgs.name     = "dimpwm";
+  esp_timer_create(&pwmArgs, &g_pwmTimer);
+  pwmRefresh();
 }
 
 void tick() {
@@ -800,7 +927,11 @@ uint16_t speed()           { return g_speed; }
 void setIntensity(uint8_t v) {
   g_intensity = v > 15 ? 15 : v;
   markSave();
-  mx.control(MD_MAX72XX::INTENSITY, g_intensity);
+  {
+    HwLock lock;
+    mx.control(MD_MAX72XX::INTENSITY, g_intensity);
+  }
+  pwmRefresh();               // level 0 starts the software dimming, anything else stops it
 }
 uint8_t intensity() { return g_intensity; }
 
@@ -836,12 +967,57 @@ const char *clockStyleName() {
 }
 
 void setScreen(bool on) {
-  g_screen = on;
-  markSave();
-  mx.control(MD_MAX72XX::SHUTDOWN, on ? MD_MAX72XX::OFF : MD_MAX72XX::ON);
+  {
+    HwLock lock;
+    g_screen = on;
+    markSave();
+    mx.control(MD_MAX72XX::SHUTDOWN, on ? MD_MAX72XX::OFF : MD_MAX72XX::ON);
+    g_pwmShown = true;        // the write above set the chip's state outright
+  }
   g_dirty = true;             // repaint from scratch when it comes back
+  pwmRefresh();
 }
 bool screen() { return g_screen; }
+
+// ---- level-0 software dimming (see the block near markSave) ----------------
+bool setFloor(uint8_t pct, uint16_t hz) {
+  if (pct < 5 || pct > 100 || hz < 200 || hz > 4000) return false;
+  if (pct < 100) {
+    const uint32_t period = 1000000UL / hz;
+    const uint32_t on     = period * pct / 100;
+    if (on < PWM_MIN_PHASE_US || period - on < PWM_MIN_PHASE_US) return false;
+  }
+  {
+    // A new setting starts a new measurement - otherwise the reported lit
+    // fraction is an average over the old setting too, and means nothing.
+    HwLock lock;
+    g_floorPct     = pct;
+    g_floorHz      = hz;
+    g_pwmStartedAt = g_pwmLitSince = esp_timer_get_time();
+    g_pwmLitUs     = 0;
+  }
+  markSave();
+  pwmRefresh();               // starts, stops, or (already running) takes effect next phase
+  return true;
+}
+uint8_t  floorPct()   { return g_floorPct; }
+uint16_t floorHz()    { return g_floorHz; }
+bool     dimActive()  { return g_pwmWanted; }
+uint32_t dimToggles() { return g_pwmToggles; }
+uint32_t dimMissed()  { return g_pwmMissed; }
+
+// Percent of time actually lit since the switching last started, or -1 if it is
+// not running. Compare with floorPct(): the gap is the timer's jitter.
+float dimLitPercent() {
+  if (!g_pwmWanted) return -1.0f;
+  HwLock lock;
+  const int64_t now = esp_timer_get_time();
+  const int64_t span = now - g_pwmStartedAt;
+  if (span < 200000) return -1.0f;               // too soon after starting to mean anything
+  uint64_t lit = g_pwmLitUs;
+  if (g_pwmShown) lit += (uint64_t)(now - g_pwmLitSince);
+  return 100.0f * (float)lit / (float)span;
+}
 
 void setFlip(bool on) {
   g_flip  = on;
@@ -855,9 +1031,12 @@ bool mirror()           { return g_mirror; }
 void setHwType(uint8_t idx) {
   if (idx > 7) return;
   g_hwIndex = idx;
-  mx.setModuleType(HW_TYPES[idx]);
-  mx.control(MD_MAX72XX::INTENSITY, g_intensity);
-  mx.clear();
+  {
+    HwLock lock;
+    mx.setModuleType(HW_TYPES[idx]);
+    mx.control(MD_MAX72XX::INTENSITY, g_intensity);
+    mx.clear();
+  }
   g_dirty = true;
 }
 uint8_t hwType() { return g_hwIndex; }
