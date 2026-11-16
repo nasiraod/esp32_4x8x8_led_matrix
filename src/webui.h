@@ -211,7 +211,7 @@ function refresh(){return fetch('/api/status').then(function(r){return r.json()}
     :(j.blename+'  ·  '+j.bleaddr);
   seg('bleadv','data-b',b==='connected'||b==='advertising'?'on':'off');
   $('net').textContent='SSID '+j.ssid+' · '+j.ip+' · '+j.cols+' cols';
-  $('slp').textContent='schedule: '+j.sleep;
+  $('slp').textContent='schedule: '+(j.sleepinfo||'off');
   $('tmr').textContent='timer: '+j.timer;
   $('alertnow').textContent = j.alert!=='off' ? ('Alert: '+j.alert+' left')
     : (j.flash>0 ? ('Flashing every '+j.flash+'ms') : 'Idle');

@@ -19,7 +19,9 @@ void begin();     // load the saved schedule from NVS
 void tick();      // evaluate on minute boundaries
 
 bool   enabled();
-String describe();          // "23:00-07:00 dim=2", "23:00-07:00 off", "disabled"
+String describe();          // "23:00-07:00 [asleep] dim=2", "disabled" - for the GUI
+String window();            // "23:00-07:00", the bare window (empty if disabled)
+int    dim();               // dim level 0-15, or -1 when it blanks the screen instead
 
 // startMin/endMin are minutes past midnight. dim < 0 means blank the screen;
 // dim 0-15 means keep it lit at that brightness instead.

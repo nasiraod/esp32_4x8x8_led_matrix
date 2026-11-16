@@ -122,8 +122,10 @@ identically on all of them.
 
 - **Web** — `http://ledpanel.local` or the device IP. Mobile-friendly page with
   live status polling; every button posts a plain command to `/api/cmd`.
-- **TCP** — port **23**: `telnet <ip>` or `nc <ip> 23`. Telnet IAC negotiation is
-  parsed and refused, so the first command works immediately.
+- **TCP** — port **23**: `telnet <ip>` or `nc <ip> 23`. One client at a time (a new
+  connection replaces the old one), closed after 5 minutes idle. Telnet IAC
+  negotiation is stripped and never answered, and there is no greeting banner,
+  so the first command works immediately and every line back is a reply.
 - **Serial** — **115200 baud**.
 
 ### Commands
@@ -137,9 +139,11 @@ font normal|narrow              normal = 5x7 full ASCII; narrow = 3x8
 speed <ms>                      scroll step, 5-1000
 bright <0-15>                  0 is software-dimmed below the chip's minimum
 bright floor [<5-100> [hz]]    how dim level 0 is (default 20 1000); 100 = off
-screen on|off|toggle            MAX7219 shutdown - genuinely dark
-sleep HH:MM HH:MM [dim]         blank (or dim to 0-15) between two times
-sleep off                       disable the schedule
+screen [on|off|toggle]          MAX7219 shutdown - genuinely dark. Bare = the status line
+screen off for <duration>       off, and the DEVICE turns it back on (45, 2:30, 1h30m, 90s)
+screen off until <HH:MM>        off until the next HH:MM (a time already passed = tomorrow)
+sleep <HH:MM> <HH:MM> [dim]     blank (or dim to 0-15) between two times; applies at once
+sleep off | sleep               disable the schedule | report it
 flip on|off                     180-degree rotation for upside-down mounting
 mirror on|off                   panel wiring compensation (rarely needed)
 hw <0-7>                        MAX7219 module type, for orientation debugging
@@ -153,13 +157,28 @@ tz <posix>                      e.g. PST8PDT,M3.2.0,M11.1.0
 wifi status|set <ssid> [pass]|clear|portal
 icons                           list the icon names
 build                           firmware timestamp + git revision
-status | help | reboot
+status                          the shared spec's one line (see docs/REMOTE-CONTROL.md)
+info                            the full state dump (what `status` used to print)
+help | reboot                   reboot is serial-only
 ```
 
-**Everything persists.** Mode, message, font, alignment, scrolling, speed,
-brightness (and the level-0 floor), clock style and format, flip, screen state, timer duration, the
-sleep schedule, timezone and WiFi credentials are all stored in NVS and come
+**Nearly everything persists.** Mode, message, font, alignment, scrolling, speed,
+brightness (and the level-0 floor), clock style and format, flip, timer duration,
+the sleep window, timezone and WiFi credentials are all stored in NVS and come
 back after a power cut.
+
+**The screen being off does not.** A reboot always lights it, and `screen off for`
+/ `until` deadlines are not stored either, so a display on a wall can never be
+stranded dark by a power cut. The sleep window *is* stored and darkens it again
+once the clock is set.
+
+**Serial-only.** `reboot`, `wifi set|clear|portal` and `diag cpu|crash|ble` are
+refused over HTTP, TCP and BLE (all unauthenticated) and work only over the USB
+cable. `POST /save`, which changes the WiFi from a browser, asks for the device
+password once the panel is on your network.
+
+This device follows `docs/REMOTE-CONTROL.md`; `python tools/spec_check.py <ip>`
+checks it.
 
 Writes are debounced by two seconds rather than applied per change — OTA
 progress alone calls `setMessage()` about a hundred times per update, and
@@ -370,7 +389,8 @@ src/
   config.h              pins, orientation notes, network constants
   display_mgr.*         rendering, fonts, clock/stopwatch, orientation
   netmgr.*              WiFi state machine, AP portal, web routes, JSON API
-  tcpsrv.*              TCP/telnet control incl. IAC negotiation
+  tcpsrv.*              TCP/telnet control: one client, 5 min idle, IAC stripped
+  specparse.h           the spec's time-of-day and duration grammars (pure, tested)
   commands.*            the shared command parser
   icons.h               generated 8x8 icon frames
   buildinfo.*           build identity accessor

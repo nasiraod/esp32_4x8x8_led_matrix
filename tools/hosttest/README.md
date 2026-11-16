@@ -1,4 +1,16 @@
-# Host-side tests for the rotary knob
+# Host-side tests
+
+Two test files, both run by `python tools/hosttest/run.py`:
+
+- **`test_spec.cpp`** - the time-of-day and duration grammars from
+  `docs/REMOTE-CONTROL.md` (`src/specparse.h`): every example the spec gives,
+  `1h30` as an error, a bare number meaning minutes, the 1 s to 24 h range,
+  and "until" meaning tomorrow when the time has passed.
+- **`test_knob.cpp`** - the rotary knob, below.
+
+To check a LIVE device against that spec instead, use `tools/spec_check.py`.
+
+# The rotary knob tests
 
 ```
 python tools/hosttest/run.py

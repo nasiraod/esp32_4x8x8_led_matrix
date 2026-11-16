@@ -9,6 +9,8 @@
 #include "blesrv.h"
 #include "encoder.h"
 #include "knobui.h"
+#include "specparse.h"
+#include <time.h>
 
 namespace Cmd {
 
@@ -79,6 +81,30 @@ static String fmtDuration(uint32_t ms) {
   return String(b);
 }
 
+static bool clockSynced() { return time(nullptr) >= 100000; }
+
+static String fmtLocal(time_t t) {
+  struct tm tmv;
+  localtime_r(&t, &tmv);
+  char b[24];
+  strftime(b, sizeof(b), "%Y-%m-%d %H:%M", &tmv);
+  return String(b);
+}
+
+// The one status line docs/REMOTE-CONTROL.md defines, for `status` and a bare
+// `screen`. The full dump this device used to print as `status` is now `info`.
+static String specStatus() {
+  const time_t now = time(nullptr);
+  String s = "OK screen=";
+  s += Display::screen() ? "on" : "off";
+  s += " wake=";  s += (unsigned long)Display::wakeEpoch();
+  s += " sleep="; s += Sleep::enabled() ? Sleep::window() : String("off");
+  s += " time=";  s += (unsigned long)(now >= 100000 ? now : 0);
+  s += " up=";    s += (unsigned long)(millis() / 1000UL);
+  s += "s";
+  return s;
+}
+
 static String statusLine() {
   String s;
   s += "mode=";    s += Display::modeName();
@@ -120,15 +146,15 @@ static String helpText() {
     "ble [on|off] | knob [cw|ccw|click|long|steps 1|2|4|reverse on|off] | "
     "scroll on|off|auto | align left|center|right | font normal|narrow | "
     "speed <ms> | bright <0-15>|floor [<5-100> [hz]] | "
-    "screen on|off|toggle | sleep HH:MM HH:MM [dim]|off | "
+    "screen [on|off|toggle|off for <duration>|off until <HH:MM>] | sleep [<HH:MM> <HH:MM> [dim]|off] | "
     "flip on|off | mirror on|off | hw <0-7> | "
     "sw start|stop|toggle|reset | timer <5m|90s|MM:SS>|start|stop|reset | "
     "clock hmbar|hmblink|ms|hms|custom|font stock|big | "
     "tz <posix> | "
-    "wifi status|set <ssid> [pass]|clear|portal | icons | build | status | reboot");
+    "wifi status|set <ssid> [pass]|clear|portal | icons | build | status | info | reboot (serial only)");
 }
 
-String handle(const String &raw) {
+String handle(const String &raw, Source src) {
   String line = raw;
   line.trim();
   if (line.isEmpty()) return "";
@@ -150,7 +176,8 @@ String handle(const String &raw) {
     s2 += "  |  {name} still, {name*} animated";
     return s2;
   }
-  if (verb == "status")              return statusLine();
+  if (verb == "status")              return specStatus();
+  if (verb == "info")                return statusLine();     // the full dump
 
   if (verb == "text") {
     if (rest.isEmpty()) return "ERR text needs a message";
@@ -285,23 +312,31 @@ String handle(const String &raw) {
   }
 
   // Sleep schedule - blank or dim the panel between two times of day.
+  //
+  // `sleep <HH:MM> <HH:MM>` is the shared spec's form. The optional third
+  // argument (dim to 0-15 instead of blanking) is this device's own extension; a
+  // spec-only client never sends it and never sees it in a reply.
   if (verb == "sleep") {
     String v = rest; v.toLowerCase();
-    if (v.isEmpty() || v == "status")
-      return String("sleep ") + Sleep::describe() +
-             "  (sleep HH:MM HH:MM [dim 0-15] | sleep off)";
+    if (v.isEmpty() || v == "status") {
+      if (!Sleep::enabled()) return "OK sleep off";
+      String s = String("OK sleep ") + Sleep::window();
+      if (Sleep::dim() >= 0) s += String(" dim=") + Sleep::dim();
+      return s;
+    }
     if (v == "off" || v == "disable") {
       Sleep::disable();
-      return "OK sleep disabled";
+      return "OK sleep off";
     }
 
     String a, restb, b, dimStr;
     splitRaw(rest, a, restb);
     splitRaw(restb, b, dimStr);
 
-    const int s1 = Sleep::parseHHMM(a);
-    const int s2 = Sleep::parseHHMM(b);
-    if (s1 < 0 || s2 < 0) return "ERR sleep HH:MM HH:MM [dim 0-15] | sleep off";
+    const int s1 = specParseClock(a.c_str());
+    const int s2 = specParseClock(b.c_str());
+    if (s1 < 0 || s2 < 0)
+      return "ERR bad time (use HH:MM, HMM or HHMM, optional trailing h): sleep <HH:MM> <HH:MM> | off";
 
     int dim = -1;                       // default: blank the screen
     if (dimStr.length()) {
@@ -309,16 +344,65 @@ String handle(const String &raw) {
       if (dim < 0 || dim > 15) return "ERR dim must be 0-15";
     }
     if (!Sleep::set(s1, s2, dim)) return "ERR start and end must differ";
-    return String("OK sleep ") + Sleep::describe();
+    String s = String("OK sleep ") + Sleep::window();
+    if (dim >= 0) s += String(" dim=") + dim;
+    return s;
   }
 
+  // `screen` follows docs/REMOTE-CONTROL.md. "Off" is the MAX7219's shutdown
+  // register: the light and nothing else, so brightness is exactly what it was
+  // when it comes back. A failed command never changes anything - everything is
+  // parsed and checked before the screen is touched.
   if (verb == "screen" || verb == "display") {
-    String v = rest; v.toLowerCase();
-    if      (v == "on")     Display::setScreen(true);
-    else if (v == "off")    Display::setScreen(false);
-    else if (v == "toggle") Display::setScreen(!Display::screen());
-    else if (!v.isEmpty())  return "ERR screen on|off|toggle";
-    return String("OK screen ") + (Display::screen() ? "on" : "off");
+    String sub, arg;
+    splitRaw(rest, sub, arg);
+    sub.toLowerCase();
+
+    if (sub.isEmpty() || sub == "status") return specStatus();
+
+    if (!arg.isEmpty() && sub != "off")
+      return "ERR screen [on|off|toggle|off for <duration>|off until <HH:MM>]";
+
+    if (sub == "on")     { Display::setScreen(true);  return "OK screen on"; }
+    if (sub == "toggle") {
+      Display::setScreen(!Display::screen());
+      return String("OK screen ") + (Display::screen() ? "on" : "off");
+    }
+
+    if (sub == "off") {
+      if (arg.isEmpty()) { Display::setScreen(false); return "OK screen off"; }
+
+      String kw, val;
+      splitRaw(arg, kw, val);
+      kw.toLowerCase();
+
+      time_t wake = 0;
+      if (kw == "for") {
+        const uint32_t secs = specParseDuration(val.c_str());
+        if (!secs)
+          return "ERR bad duration (use 45, 2:30, 1h30m or 90s; 1 second to 24 hours)";
+        if (!clockSynced()) return "ERR clock not synced yet";
+        wake = time(nullptr) + (time_t)secs;
+
+      } else if (kw == "until") {
+        const int m = specParseClock(val.c_str());
+        if (m < 0) return "ERR bad time (use HH:MM, HMM or HHMM, optional trailing h)";
+        if (!clockSynced()) return "ERR clock not synced yet";
+        const time_t now = time(nullptr);
+        struct tm tmv;
+        localtime_r(&now, &tmv);
+        const uint32_t sod = (uint32_t)(tmv.tm_hour * 3600 + tmv.tm_min * 60 + tmv.tm_sec);
+        wake = now + (time_t)specSecondsUntil(sod, m);
+
+      } else {
+        return "ERR screen off [for <duration> | until <HH:MM>]";
+      }
+
+      Display::screenOffUntil(wake);
+      return String("OK screen off until ") + fmtLocal(wake);
+    }
+
+    return "ERR screen [on|off|toggle|off for <duration>|off until <HH:MM>]";
   }
 
   // Upside-down mounting.
@@ -469,6 +553,10 @@ String handle(const String &raw) {
   if (verb == "wifi") {
     String sub, args;
     split(rest, sub, args);
+    // Changing or forgetting the network is the one thing an unauthenticated
+    // neighbour must never be able to do: the panel would be gone from the LAN.
+    if ((sub == "set" || sub == "clear" || sub == "portal") && src != SRC_SERIAL)
+      return String("ERR wifi ") + sub + " is serial-only";
     if (sub.isEmpty() || sub == "status")
       return String("wifi=") + Net::stateName() + " ip=" + Net::ip() +
              " ssid=" + (Net::ssid().isEmpty() ? String("(none)") : Net::ssid()) +
@@ -503,6 +591,10 @@ String handle(const String &raw) {
   // -------------------------------------------------------------------------
   if (verb == "diag") {
     String sub, arg; splitRaw(rest, sub, arg); sub.toLowerCase(); arg.toLowerCase();
+    // `cpu` can hard-hang the chip and `crash` hangs it on purpose; neither belongs
+    // on an unauthenticated surface. Only the read-only report is.
+    if (src != SRC_SERIAL && !sub.isEmpty() && sub != "chip")
+      return String("ERR diag ") + sub + " is serial-only";
 
     if (sub.isEmpty() || sub == "chip") {
       esp_chip_info_t ci; esp_chip_info(&ci);
@@ -647,6 +739,7 @@ String handle(const String &raw) {
   }
 
   if (verb == "reboot") {
+    if (src != SRC_SERIAL) return "ERR reboot is serial-only";
     ESP.restart();
     return "OK";
   }

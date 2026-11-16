@@ -3,36 +3,45 @@
 #include "commands.h"
 #include <WiFi.h>
 
+// ---------------------------------------------------------------------------
+// TCP control, as docs/REMOTE-CONTROL.md specifies it:
+//   - port 23, one command per line, one reply line (CRLF) per command
+//   - ONE client at a time: a new connection replaces the old one
+//   - closed after 5 minutes with nothing received
+//   - telnet IAC bytes are ignored and never answered
+//   - no greeting: the only thing sent is a command's reply, so a script that
+//     reads one line per command is never off by one
+// ---------------------------------------------------------------------------
+
+#define TCP_IDLE_MS 300000UL     // 5 minutes
+
 namespace Tcp {
 
 static WiFiServer server(TCP_PORT);
-static WiFiClient clients[TCP_MAX_CLIENTS];
-static String     bufs[TCP_MAX_CLIENTS];
+static WiFiClient client;
+static String     buf;
 static bool       started = false;
+static uint32_t   lastRx  = 0;
 
-// ---------------------------------------------------------------------------
-// Telnet protocol handling.
-//
-// A real telnet client opens the session with IAC negotiation: 0xFF followed by
-// a command and an option byte. Treating those as command text glued them onto
-// the user's first lines - "help" arriving as FF FD 'help' - which printed as
-// "help" but never compared equal, so the first several commands looked like
-// they were ignored. (nc never showed this, because nc sends no negotiation.)
-//
-// We strip the sequences and actively REFUSE every option (DO -> WONT,
-// WILL -> DONT), so the client stops asking instead of retrying.
-// ---------------------------------------------------------------------------
+// A real telnet client opens with IAC negotiation: 0xFF, a command, an option.
+// Left in, those bytes get glued onto the first command ("help" arrives as
+// FF FD <opt> "help" and never compares equal). We strip them and say nothing
+// back - the spec forbids answering, and a client that hears no reply simply
+// carries on with its defaults.
 #define TN_IAC   255
 #define TN_SB    250
 #define TN_SE    240
 #define TN_WILL  251
-#define TN_WONT  252
-#define TN_DO    253
 #define TN_DONT  254
 
 enum TState : uint8_t { T_TEXT, T_IAC, T_OPT, T_SUB, T_SUB_IAC };
-static uint8_t tState[TCP_MAX_CLIENTS];
-static uint8_t tCmd[TCP_MAX_CLIENTS];
+static uint8_t tState = T_TEXT;
+
+static void resetClient() {
+  buf    = "";
+  tState = T_TEXT;
+  lastRx = millis();
+}
 
 void begin() {
   if (started) return;
@@ -44,77 +53,49 @@ void begin() {
 void tick() {
   if (!started) return;
 
-  // Accept - the listener is bound to all interfaces, so this works while the
-  // config portal's AP is up just as well as on the client network.
+  // The listener is bound to every interface, so this works while the config
+  // portal's AP is up as well as on the client network. A newcomer takes over.
   if (server.hasClient()) {
-    int slot = -1;
-    for (int i = 0; i < TCP_MAX_CLIENTS; i++) {
-      if (!clients[i] || !clients[i].connected()) { slot = i; break; }
-    }
     WiFiClient incoming = server.accept();
-    if (slot < 0) {
-      incoming.println("busy - too many clients");
-      incoming.stop();
-    } else {
-      if (clients[slot]) clients[slot].stop();
-      clients[slot] = incoming;
-      bufs[slot]    = "";
-      tState[slot]  = T_TEXT;      // fresh negotiation state per connection
-      tCmd[slot]    = 0;
-      clients[slot].println("LEDPanel ready - type 'help'");
-    }
+    if (client) client.stop();
+    client = incoming;
+    resetClient();
   }
 
-  for (int i = 0; i < TCP_MAX_CLIENTS; i++) {
-    if (!clients[i] || !clients[i].connected()) continue;
+  if (!client) return;
+  if (!client.connected()) { client.stop(); return; }
 
-    while (clients[i].available()) {
-      const uint8_t b = (uint8_t)clients[i].read();
+  if ((uint32_t)(millis() - lastRx) > TCP_IDLE_MS) { client.stop(); return; }
 
-      switch (tState[i]) {
-        case T_IAC:
-          if      (b == TN_IAC) tState[i] = T_TEXT;                 // escaped FF
-          else if (b == TN_SB)  tState[i] = T_SUB;
-          else if (b >= TN_WILL && b <= TN_DONT) { tCmd[i] = b; tState[i] = T_OPT; }
-          else                  tState[i] = T_TEXT;                 // 2-byte cmd
-          continue;
+  while (client.available()) {
+    const uint8_t b = (uint8_t)client.read();
+    lastRx = millis();
 
-        case T_OPT: {                                               // refuse it
-          const uint8_t resp[3] = {
-            TN_IAC,
-            (uint8_t)(tCmd[i] == TN_DO   ? TN_WONT :
-                      tCmd[i] == TN_WILL ? TN_DONT : 0),
-            b
-          };
-          if (resp[1]) clients[i].write(resp, 3);
-          tState[i] = T_TEXT;
-          continue;
-        }
+    switch (tState) {
+      case T_IAC:
+        if      (b == TN_IAC) tState = T_TEXT;                      // escaped 0xFF: drop it
+        else if (b == TN_SB)  tState = T_SUB;
+        else if (b >= TN_WILL && b <= TN_DONT) tState = T_OPT;      // WILL/WONT/DO/DONT <opt>
+        else                  tState = T_TEXT;                      // two-byte command
+        continue;
 
-        case T_SUB:
-          if (b == TN_IAC) tState[i] = T_SUB_IAC;
-          continue;
+      case T_OPT:      tState = T_TEXT;  continue;                  // the option byte: ignore
+      case T_SUB:      if (b == TN_IAC) tState = T_SUB_IAC;  continue;
+      case T_SUB_IAC:  tState = (b == TN_SE) ? T_TEXT : T_SUB;  continue;
+      default:         break;
+    }
 
-        case T_SUB_IAC:
-          tState[i] = (b == TN_SE) ? T_TEXT : T_SUB;
-          continue;
+    if (b == TN_IAC) { tState = T_IAC; continue; }
 
-        default:
-          break;
+    const char c = (char)b;
+    if (c == '\n' || c == '\r') {
+      if (buf.length()) {
+        const String reply = Cmd::handle(buf, Cmd::SRC_NET);
+        if (reply.length()) client.println(reply);                  // CRLF-terminated
+        buf = "";
       }
-
-      if (b == TN_IAC) { tState[i] = T_IAC; continue; }
-
-      const char c = (char)b;
-      if (c == '\n' || c == '\r') {
-        if (bufs[i].length()) {
-          const String reply = Cmd::handle(bufs[i]);
-          if (reply.length()) clients[i].println(reply);
-          bufs[i] = "";
-        }
-      } else if (c >= 0x20 && c < 0x7F && bufs[i].length() < 512) {
-        bufs[i] += c;        // printable ASCII only - drop stray control bytes
-      }
+    } else if (c >= 0x20 && c < 0x7F && buf.length() < 512) {
+      buf += c;                // printable ASCII only - drop stray control bytes
     }
   }
 }

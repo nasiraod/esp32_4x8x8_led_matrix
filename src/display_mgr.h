@@ -1,5 +1,6 @@
 #pragma once
 #include <Arduino.h>
+#include <time.h>
 
 enum DispMode : uint8_t { MODE_TEXT, MODE_STOPWATCH, MODE_CLOCK, MODE_TIMER };
 
@@ -142,9 +143,17 @@ bool     alertActive();
 uint32_t alertRemainingMs();
 
 // Screen power. Uses the MAX7219's SHUTDOWN register rather than intensity 0,
-// which still glows faintly. Persisted, so it stays off across a reboot.
+// which still glows faintly. NOT persisted, deliberately: a reboot always lights
+// the screen, so a display on a wall can never be stranded dark by a power cut
+// (docs/REMOTE-CONTROL.md, rule 4). The sleep window, which is stored, re-applies.
 void setScreen(bool on);
 bool screen();
+
+// Turn the screen off now and back on at `wake` (Unix time). The deadline lives
+// on the device and is checked here, so the screen returns even if nothing is
+// connected. One-shot and not persisted. Any other setScreen() cancels it.
+void   screenOffUntil(time_t wake);
+time_t wakeEpoch();           // 0 when no timer is pending
 
 // 180-degree rotation, for mounting the panel upside down. Distinct from
 // setMirror(), which compensates for this panel's chain wiring and is not a

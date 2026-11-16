@@ -7,10 +7,11 @@ For hardware/build/flash instructions see `README.md`; this document covers
 comes back.
 
 Every example reply in this document was captured from a live device
-(firmware built 2026-10-01, branch `ble-errata-test`), not written from
-memory. If the device's `build` reply is later than that, treat anything
-here that looks version-sensitive as a hint, not a guarantee — cross-check
-with the live `help` and `status` commands first.
+(firmware built 2026-11-15, branch `ble-errata-test`), not written from
+memory — except the dates and times inside `screen off for/until` replies,
+which are illustrative. If the device's `build` reply is later than that,
+treat anything here that looks version-sensitive as a hint, not a guarantee —
+cross-check with the live `help` and `info` commands first.
 
 - Panel: 5 daisy-chained 8×8 MAX7219 modules, **40 columns** wide.
 - One command parser (`src/commands.cpp`) is shared by **every** transport
@@ -24,7 +25,7 @@ with the live `help` and `status` commands first.
 | Transport | Address | Framing | Notes |
 |---|---|---|---|
 | **HTTP** | `http://<ip>/api/cmd?c=<command>` (GET) | one command per request, URL-encoded | reply is the raw response as `text/plain`, HTTP 200 even for `ERR ...` replies |
-| **TCP / Telnet** | `<ip>:23` | one command per line, `\n` or `\r` terminated | real telnet clients work (IAC negotiation is parsed and actively refused); so does plain `nc` |
+| **TCP / Telnet** | `<ip>:23` | one command per line, `\n` or `\r` terminated; each reply is one line, CRLF-terminated | **one client at a time** — a new connection replaces the old one — and an idle client is closed after **5 minutes**. Telnet negotiation (IAC) is stripped and **never answered**. There is **no greeting**: the only bytes sent are replies. Plain `nc` works too. |
 | **Serial (USB)** | 115200 8N1 | one command per line, `\n` or `\r` terminated | same framing as TCP |
 | **BLE** | device name `LEDPanel`, Nordic UART Service | write to RX, subscribe to TX for the reply | see §1.1 |
 
@@ -63,9 +64,16 @@ TX characteristic:  6E400003-B5A3-F393-E0A9-E50E24DCCA9E   (NOTIFY — replies a
 
 - A command that **changes state** replies `OK <summary>` on success.
 - A command that **fails validation** replies `ERR <usage or reason>`.
-- A command that **only reports state** (a bare verb, or `status`) replies with
-  the bare value/line — no `OK`/`ERR` prefix — so the reply can be used
-  directly without stripping anything.
+- A command that **only reports state** (a bare verb such as `mode`) replies with
+  the bare value/line — no `OK`/`ERR` prefix. The exceptions are the commands
+  `docs/REMOTE-CONTROL.md` defines — `status`, `screen`, `sleep` — which reply
+  `OK ...` as the spec says.
+- A command that **fails never changes state**: everything is parsed and checked
+  before anything is touched.
+- **Serial-only commands.** Everything arriving over HTTP, TCP or BLE is
+  unauthenticated, so `reboot`, `wifi set`, `wifi clear`, `wifi portal` and the
+  `diag` subcommands other than `diag chip` are accepted only over the USB cable
+  and reply `ERR <command> is serial-only` anywhere else.
 - Empty input (blank line) produces no reply at all, on every transport.
 - The command verb and any fixed keyword arguments (`on`/`off`/`auto`,
   `left`/`center`/`right`, clock style names, etc.) are **case-insensitive**.
@@ -84,8 +92,9 @@ itself contain spaces.
 |---|---|---|---|
 | Help | `help` / `?` | Lists every command, one line. | — |
 | Build | `build` / `version` | Firmware build identity. | `build` → `build 2026-10-01 09:23:08 gecc7769+` |
-| Status | `status` | Full one-line state dump (all fields, §3.1). | — |
-| Reboot | `reboot` | Immediate software restart. | → `OK` |
+| Status | `status` | The shared spec's one line: `OK screen=on\|off wake=<epoch\|0> sleep=<HH:MM-HH:MM\|off> time=<epoch> up=<s>s` (§3.0). `time=0` until the clock has synced. | `status` → `OK screen=on wake=0 sleep=off time=1794802402 up=201s` |
+| Info | `info` | The full one-line state dump this device used to print as `status` (§3.1). | — |
+| Reboot | `reboot` | Immediate software restart. **Serial-only** — refused over HTTP, TCP and BLE. | → `OK` |
 | Icons | `icons` | Lists every `{name}` token usable inside message text; a trailing `*` marks ones with an animated frame (use `{name*}`). | → `icons: bell* check cloud ... {name} still, {name*} animated` |
 | Text | `text <msg>` | Show `<msg>`, switch to text mode. Bare `text` (no message) errors. Clears any active permanent flash. | `text Hello World` → `OK text` |
 | Mode | `mode [text\|stopwatch\|timer\|clock]` | Bare: **query** current mode. With an argument: switch mode (does not touch the content of that mode). | `mode` → `mode clock`; `mode timer` → `OK mode timer` |
@@ -101,8 +110,8 @@ itself contain spaces.
 | Speed | `speed <ms>` | Scroll step interval, range **5–1000**. ⚠️ **No real bare-query form** — see §6 gotcha. | `speed 40` → `OK speed 40` |
 | Brightness | `bright <0-15>` / `brightness <0-15>` | Panel intensity. Levels 1-15 are hardware intensity; **level 0 is additionally dimmed in software** below the chip's minimum (see `bright floor`). ⚠️ **Bare `bright` sets it to 0** — see §6 gotcha, this is not a query. | `bright 8` → `OK bright 8` |
 | Brightness floor | `bright floor [<5-100> [<hz>]]` | How dim level 0 is: lit for `<5-100>`% of each cycle (default 20; **100 turns the software dimming off**) at `<hz>` (200-4000, default 1000). Persisted. Bare `bright floor` is a **query** and does not change brightness — it is the one safe bare form under `bright`. Rejects a combination that would make an on or off phase shorter than 60 µs. `bright floor stats` reports how late the switching edges were (add `reset` to start a new window). The switching starts 15 s after boot. | `bright floor` → `bright floor 20% @1000Hz level0=pwm lit=20.1% toggles=84937` |
-| Screen | `screen on\|off\|toggle` | MAX7219 hardware shutdown (true dark, not just intensity 0). Bare `screen` is a harmless no-op that reports current state with an `OK` prefix. | `screen off` → `OK screen off` |
-| Flip | `flip on\|off\|toggle` | 180° rotation, for upside-down mounting. Bare `flip` is a no-op status report (same shape as `screen`). | `flip on` → `OK flip on` |
+| Screen | `screen [on\|off\|toggle\|off for <duration>\|off until <HH:MM>]` | MAX7219 hardware shutdown — the light and nothing else, so brightness is exactly what it was when it comes back. **Bare `screen` is the status line**, not a no-op. `on` cancels any timer; plain `off` clears one. `off for <duration>` / `off until <HH:MM>` turn it off and **the device turns it back on by itself** at the stored deadline (replies `OK screen off until 2026-11-16 06:00`, the local wake time); `until` means the *next* occurrence, so a time already passed today — or the current minute — is tomorrow. Timers need a synced clock (`ERR clock not synced yet`) and are **not saved**. **Never saved across a reboot**: it always comes up lit. | `screen off for 2:30` → `OK screen off until 2026-11-15 23:41` |
+| Flip | `flip on\|off\|toggle` | 180° rotation, for upside-down mounting. Bare `flip` is a no-op that reports `OK flip on\|off`. | `flip on` → `OK flip on` |
 | Mirror | `mirror on\|off` | Panel wiring compensation; not normally needed. **No bare-query form** (unlike `flip`). | `mirror off` → `OK mirror off` |
 | HW type | `hw [0-7]` | MAX7219 module type index, for orientation bring-up. Bare: query. | `hw` → `hw=0 (0-7)` |
 | Stopwatch | `sw start\|stop\|toggle\|reset` | Switches to stopwatch mode as a side effect. **No bare-query form** (bare `sw` errors — use `status`). | `sw toggle` → `OK sw running 1234ms` |
@@ -112,12 +121,19 @@ itself contain spaces.
 | Timezone | `tz [<posix-tz>]` | Bare: query. With an argument: set and apply immediately (affects clock mode and NTP-derived time). | `tz America/Denver`→ wrong; use POSIX form, e.g. `tz MST7MDT,M3.2.0,M11.1.0` |
 | BLE | `ble [on\|off]` | Bare: query name/address/UUID/connection state. `on`/`off` toggles **advertising only** (the stack stays initialised; an existing connection is not dropped by `off`). Errors if BLE was not compiled into this build. | `ble` → `ble advertising name=LEDPanel addr=AA:BB:CC:DD:EE:FF uuid=6E400001-...` |
 | Knob | `knob [cw\|ccw [n]\|click\|long\|steps 1\|2\|4\|reverse on\|off]` | The rotary-encoder interface — see §2.3. Bare: query state and wiring diagnostics. `cw`/`ccw`/`click`/`long` **act**: they inject exactly the events the physical knob produces. `steps`/`reverse` tune a real encoder (persisted). | `knob` → `knob state=idle steps=4 reverse=off detents=0 edges=0 sw=up pins=32/33/25`; `knob click` → `OK knob idle` |
-| WiFi | `wifi status\|set <ssid> [pass]\|clear\|portal` | `set` saves credentials and connects (SSID/password are case-preserved; an SSID containing a space cannot be passed this way — use the captive portal form instead). `clear` forgets credentials and opens the portal. `portal` forces the portal up without clearing anything. | `wifi status` → `wifi=connected ip=192.168.1.187 ssid=MyNet ap=` (`ap=` is only non-empty while the SoftAP portal is actually running) |
-| Sleep schedule | `sleep HH:MM HH:MM [dim 0-15]` / `sleep off` | Blank (or dim to a level) the panel between two times of day. Bare/`status`: query. | `sleep 23:00 07:00` → `OK sleep 23:00-07:00 [pending] off` |
+| WiFi | `wifi status\|set <ssid> [pass]\|clear\|portal` | `status` is open. **`set`, `clear` and `portal` are serial-only.** `set` saves credentials and connects (SSID/password are case-preserved; an SSID containing a space cannot be passed this way — use the captive portal form instead). `clear` forgets credentials and opens the portal. `portal` forces the portal up without clearing anything. | `wifi status` → `wifi=connected ip=192.168.1.187 ssid=MyNet ap=` (`ap=` is only non-empty while the SoftAP portal is actually running) |
+| Sleep window | `sleep [<HH:MM> <HH:MM> [dim 0-15] \| off]` | The spec's nightly window: off at the first time, on at the second; may wrap midnight; the two must differ. Times accept `6:00`, `06:00`, `600`, `0600`, each with an optional trailing `h`. Changing or disabling it **takes effect immediately**; `off` lights the screen if the window had darkened it. It acts only on entering/leaving the window, so a manual `screen on` mid-window stands. **Saved**, and re-applied after a reboot once the clock is set. The optional `dim` (0-15 instead of blanking) is this device's own extension and is the only thing that adds ` dim=N` to a reply. Bare `sleep` reports. | `sleep 22:30 04:30` → `OK sleep 22:30-04:30`; `sleep` → `OK sleep off` |
 
 ### 2.1 Duration and speed syntax
 
-Any `<time>`/`<dur>` argument (`alert`, `timer`) accepts:
+**Two duration syntaxes exist, and they differ.** `screen off for` uses the shared
+spec's: a bare number is **minutes** (`45`), `H:MM` (`2:30`), or parts with units
+(`1h30m`, `90s`); `1h30` is an error; range 1 s to 24 h. `timer` and `alert` are
+this device's own and use the older one below, where a bare number is **seconds**
+and `MM:SS` is minutes:seconds. `timer 90` is 90 seconds; `screen off for 90` is
+90 minutes.
+
+Any `<time>`/`<dur>` argument to `alert` or `timer` accepts:
 
 - A bare integer = **seconds**: `90`
 - Unit-suffixed, combinable: `5m`, `1h30m`, `2m30s` (`h`/`m`/`s`)
@@ -213,7 +229,22 @@ Things that will surprise a client:
 Two different ways to read device state exist, and they are **not** the same
 shape — pick whichever has the field you need, or poll both.
 
-### 3.1 `status` command (text, any transport)
+### 3.0 `status` command — the shared spec's line (text, any transport)
+
+```
+OK screen=on wake=0 sleep=off time=1794802402 up=201s
+```
+
+- `screen` — `on` or `off`.
+- `wake` — Unix time the pending `screen off for/until` timer turns it on, or `0`.
+- `sleep` — the nightly window `HH:MM-HH:MM`, or `off`.
+- `time` — Unix time, or `0` until the clock has synced.
+- `up` — seconds since boot.
+
+A bare `screen` returns the same line. This is exactly the line
+`docs/REMOTE-CONTROL.md` defines; nothing is appended to it.
+
+### 3.1 `info` command — everything else (text, any transport)
 
 One line, `key=value` pairs space-separated. Full field list, in order:
 
@@ -297,7 +328,12 @@ not `/api/status`.
 | `font` | string | `normal` \| `narrow` |
 | `flip` | string | `on` \| `off` |
 | `screen` | string | `on` \| `off` |
-| `sleep` | string | free-form, same text as the `sleep` command's query reply |
+| `sleepinfo` | string | free-form schedule state for the GUI, e.g. `"23:00-07:00 [asleep] dim=2"` or `"disabled"` |
+| `device` | string | `"ledpanel"` — the shared spec's device name |
+| `wake_epoch` | number \| null | Unix time the `screen off for/until` timer fires, or `null` |
+| `sleep` | string \| null | the spec's nightly window as `"HH:MM-HH:MM"`, or `null` |
+| `time_epoch` | number | Unix time now, or `0` until the clock has synced |
+| `uptime_s` | number | seconds since boot |
 | `ble` | string | `connected` \| `advertising` \| `idle` \| `off` |
 | `blename` | string | advertised BLE name (constant, `"LEDPanel"`) |
 | `bleaddr` | string | BLE MAC, or `"n/a"` if BLE is off/not built |
@@ -305,7 +341,7 @@ not `/api/status`.
 | `flash` | number | ms, or `0` if not flashing (this is the **live effective** speed — during an alert's own flash it reflects that, not any separately-configured permanent speed) |
 | `build` | string | `"<date> <time> g<short-sha>[+]"` — trailing `+` means uncommitted changes were present at build time |
 
-Fields present in `status` but **absent here**: `hw`, `mirror`, `sw`.
+Fields present in `info` but **absent here**: `hw`, `mirror`, `sw`.
 
 ### 3.3 `GET /status` (HTTP only — do not confuse with `/api/status`)
 
@@ -330,7 +366,7 @@ general scripted control — but are documented for completeness.
 | GET | `/` | Control page (connected) or WiFi setup form (portal mode) |
 | GET | `/control` | Control page, always, regardless of connection state |
 | GET | `/wifi` | WiFi setup form, always reachable |
-| POST | `/save` | Submits WiFi credentials from the setup form (`ssid`/`ssid_manual`, `pass`) |
+| POST | `/save` | Submits WiFi credentials from the setup form (`ssid`/`ssid_manual`, `pass`). While the config portal is up the AP password is the protection; **once connected it needs HTTP Basic Auth** (`admin` + the OTA password), the same as `/update`, since changing the network is as powerful as the serial-only `wifi set`. |
 | GET | `/api/cmd?c=<command>` | **The programmatic command endpoint — see §1.** |
 | GET | `/api/status` | **JSON telemetry — see §3.2.** |
 | GET | `/status` | Legacy minimal JSON — see §3.3 |
@@ -370,8 +406,8 @@ re-check `build`," not as a protocol error.
   existing behavior, not a simplification on this document's part:
   - Have a bare-query form: `mode`, `font`, `hw`, `clock`, `tz`, `wifi`,
     `sleep`, `timer`, `alert`, `flash`, `ble`, `knob`, `diag`.
-  - Bare input is a harmless no-op status report (replies `OK`, changes
-    nothing): `screen`, `flip`.
+  - Bare `screen` and `status` return the spec's status line. Bare `flip` is a
+    harmless no-op that replies `OK flip on|off`.
   - Bare input **errors**: `scroll`, `align`, `mirror`, `sw`, `text`,
     `clock font`, `speed` (coincidentally, per above).
   - Bare input is **dangerous**: `bright` (sets to 0 — see above). `bright floor` bare is safe: it is parsed before the number, and only reports.
@@ -401,7 +437,8 @@ re-check `build`," not as a protocol error.
 
 `diag` is a hardware bring-up/debug family, not part of the stable control
 surface. An automated client should not call it except to deliberately
-reproduce or investigate a hardware issue.
+reproduce or investigate a hardware issue. **Only `diag` / `diag chip` is
+available over HTTP, TCP or BLE**; `cpu`, `crash` and `ble` are serial-only.
 
 | Command | Effect | Risk |
 |---|---|---|
@@ -432,7 +469,13 @@ sun* cloud* rain* snow* moon* smile* note* star*  |  {name} still, {name*} anima
 
 ```
 GET /api/cmd?c=status
-→ mode=clock align=center ... build=2026-10-01 09:23:08 gecc7769+
+→ OK screen=on wake=0 sleep=off time=1794802402 up=201s
+
+GET /api/cmd?c=screen%20off%20for%2090s
+→ OK screen off until 2026-11-15 21:41     # and it comes back on its own
+
+GET /api/cmd?c=info
+→ mode=clock align=center ... build=2026-11-15 21:06:31 g7e36355
 
 GET /api/cmd?c=alert%2010s%20flash%20300%20Delivery%20arriving
 → OK alert 10s flash 300ms
@@ -444,3 +487,34 @@ GET /api/status
 GET /api/status
 → {"mode":"clock", ..., "alert":"off", "flash":0, ...}
 ```
+
+---
+
+## 10. Conformance with `docs/REMOTE-CONTROL.md`
+
+This device implements the shared spec in full. `tools/spec_check.py` checks any
+device against it using only what the spec defines:
+
+```
+python tools/spec_check.py 192.168.1.187 --check-refusals
+```
+
+Where this device goes beyond or around the spec, deliberately:
+
+- **Extra commands** (`text`, `mode`, `alert`, `flash`, `knob`, `bright`, `clock`,
+  `timer`, `sw`, `ble`, ...) are outside the screen on/off language. A spec-only
+  client never sends them.
+- **`timer` and `alert` use the older duration syntax** (§2.1); only
+  `screen off for` uses the spec's.
+- **`sleep` accepts an optional dim level**, and adds ` dim=N` to its reply only
+  when it was given one.
+- **The old `status` dump is now `info`.**
+- **BLE** is a fourth transport. It is unauthenticated, so it is treated like HTTP
+  and TCP: serial-only commands are refused there too.
+- **Extra JSON fields** (`mode`, `bright`, `sleepinfo`, ...). The spec lets a
+  device add fields and tells clients to ignore ones they do not know.
+- **A rule not checked from a script: reboot.** The spec says a manual off and any
+  timer are not stored, so a reboot lights the screen. Nothing the checker can
+  send reboots this device over the network, so that rule is verified by reading
+  the code (the `screen` value is no longer written to flash) and by a power
+  cycle.

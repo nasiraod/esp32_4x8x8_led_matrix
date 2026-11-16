@@ -108,14 +108,21 @@ time), `OK sleep 22:30-04:30`, `ERR bad duration (...)`, `ERR clock not synced y
   path builds but is untested on hardware.
 - **LED matrix**: "off" is the MAX7219 shutdown register.
 
-## Where the LED matrix repo differs today (to change)
+## Where the LED matrix repo differs
 
-1. No `screen off for <duration>` / `screen off until <HH:MM>`. Its `sleep` is the
-   recurring window only. (Its separate `timer` command is a countdown display
-   mode and unrelated.)
-2. A manual `screen off` is persisted in NVS and survives a reboot. The spec says
-   it must not (rule 4). The `sleep` window already persists and re-applies.
-3. `GET /api/status` has no `screen`/`wake_epoch`/`sleep` fields in this shape.
-4. `status` and `screen` reply format differs from the one line above.
-5. Its command set includes `reboot`, `wifi clear`, `wifi set` on the same
-   unauthenticated surfaces; the spec keeps those serial-only.
+It now implements everything above; `tools/spec_check.py` in that repo checks a
+live device against this document. What it adds or does differently, on purpose:
+
+1. **Extra commands** (text, alert, flash, mode, knob, ...) outside the screen
+   on/off language.
+2. `sleep` takes an optional third argument, a dim level, and only then adds
+   ` dim=N` to its reply. `timer` and `alert` keep an older duration syntax (a
+   bare number is seconds); only `screen off for` uses the one defined here.
+3. The old full status dump is now `info`; `status` is the line above.
+4. `reboot`, `wifi set|clear|portal` and the destructive `diag` subcommands are
+   refused over HTTP, TCP and BLE, as rule 5 asks, and `POST /save` (which
+   changes the WiFi from a browser) needs the device password once connected.
+5. BLE is a fourth transport and is treated as unauthenticated like the others.
+6. Rule 4 (a manual off and timers are not stored) holds by construction: the
+   `screen` value is no longer written to flash. It is the one rule a script
+   cannot check, since nothing it can send reboots the device.

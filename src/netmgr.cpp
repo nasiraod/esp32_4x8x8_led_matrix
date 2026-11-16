@@ -128,7 +128,13 @@ static void handleRoot() {
   server.send(200, "text/html", p);
 }
 
+static bool otaAuthed();
+
 static void handleSave() {
+  // Changing the network from a browser on the LAN is the same power as `wifi set`,
+  // which is serial-only for being unauthenticated. While the config portal is up
+  // the AP password is the protection; once connected, ask for the device password.
+  if (g_state != NET_PORTAL && !otaAuthed()) return;
   const String manual = server.arg("ssid_manual");
   const String s = manual.length() ? manual : server.arg("ssid");
   const String p = server.arg("pass");
@@ -193,7 +199,7 @@ static void handleApiStatus() {
   j += "\",\"font\":\"";      j += Display::textFontName();
   j += "\",\"flip\":\"";      j += Display::flip() ? "on" : "off";
   j += "\",\"screen\":\"";    j += Display::screen() ? "on" : "off";
-  j += "\",\"sleep\":\"";     j += Sleep::describe();
+  j += "\",\"sleepinfo\":\""; j += Sleep::describe();   // the GUI's "[asleep]" text
   j += "\",\"ble\":\"";       j += Ble::active()
          ? (Ble::connected() ? "connected" : (Ble::advertising() ? "advertising" : "idle"))
          : "off";
@@ -206,7 +212,21 @@ static void handleApiStatus() {
   else j += "off";
   j += "\",\"flash\":";       j += Display::flashing() ? Display::flashSpeed() : 0;
   j += ",\"build\":\"";  j += buildId();
-  j += "\"}";
+
+  // The shared remote-control spec's fields (docs/REMOTE-CONTROL.md). `screen` is
+  // already above. `sleep` is the bare window or null, so this device's older
+  // free-text one lives on as `sleepinfo`. Extra fields are allowed by the spec.
+  const time_t nowT = time(nullptr);
+  j += "\",\"device\":\"ledpanel\"";
+  j += ",\"wake_epoch\":";
+  j += Display::wakeEpoch() ? String((unsigned long)Display::wakeEpoch()) : String("null");
+  j += ",\"sleep\":";
+  j += Sleep::enabled() ? (String("\"") + Sleep::window() + "\"") : String("null");
+  j += ",\"time_epoch\":";
+  j += String((unsigned long)(nowT >= 100000 ? nowT : 0));
+  j += ",\"uptime_s\":";
+  j += String((unsigned long)(millis() / 1000UL));
+  j += "}";
   server.send(200, "application/json", j);
 }
 

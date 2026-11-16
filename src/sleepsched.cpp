@@ -3,6 +3,7 @@
 #include "display_mgr.h"
 #include <Preferences.h>
 #include <time.h>
+#include "specparse.h"
 
 namespace Sleep {
 
@@ -24,15 +25,7 @@ static uint32_t g_nextEval   = 0;
 
 // ---------------------------------------------------------------------------
 
-int parseHHMM(const String &s) {
-  const int c = s.indexOf(':');
-  if (c < 1 || c > 2) return -1;
-  const int h = s.substring(0, c).toInt();
-  const int m = s.substring(c + 1).toInt();
-  if (h < 0 || h > 23 || m < 0 || m > 59) return -1;
-  if (s.length() < (size_t)c + 2) return -1;
-  return h * 60 + m;
-}
+int parseHHMM(const String &s) { return specParseClock(s.c_str()); }
 
 static String fmt(int mins) {
   char b[8];
@@ -85,13 +78,10 @@ void begin() {
   if (g_on) Serial.printf("[sleep] schedule %s\n", describe().c_str());
 }
 
-void tick() {
-  if (!g_on) return;
-
-  const uint32_t now = millis();
-  if ((int32_t)(now - g_nextEval) < 0) return;
-  g_nextEval = now + 10000;                       // 10s is plenty for minutes
-
+// Compare "now" with the window and act ONLY on a change: entering turns the
+// screen off, leaving turns it on, and a manual `screen on`/`off` in between
+// stands. Does nothing until the clock is valid.
+static void evaluate() {
   const time_t t = time(nullptr);
   if (t < 100000) return;                         // NTP has not landed yet
 
@@ -108,6 +98,15 @@ void tick() {
   else if (!in && g_inWin == 1) { g_inWin = 0; leaveSleep(); }
 }
 
+void tick() {
+  if (!g_on) return;
+
+  const uint32_t now = millis();
+  if ((int32_t)(now - g_nextEval) < 0) return;
+  g_nextEval = now + 10000;                       // 10s is plenty for minutes
+  evaluate();
+}
+
 bool enabled() { return g_on; }
 
 String describe() {
@@ -117,6 +116,9 @@ String describe() {
   s += (g_dim >= 0) ? (" dim=" + String(g_dim)) : String(" off");
   return s;
 }
+
+String window() { return g_on ? fmt(g_start) + "-" + fmt(g_end) : String(""); }
+int    dim()    { return g_dim; }
 
 bool set(int startMin, int endMin, int dim) {
   if (startMin < 0 || endMin < 0 || startMin == endMin) return false;
@@ -128,8 +130,9 @@ bool set(int startMin, int endMin, int dim) {
   g_start = startMin;
   g_end   = endMin;
   g_dim   = dim;
-  g_inWin = -1;                                   // re-evaluate immediately
-  g_nextEval = millis();
+  g_inWin = -1;
+  g_nextEval = millis() + 10000;
+  evaluate();                                     // spec: changing the window re-evaluates NOW
 
   prefs.putUChar("on", 1);
   prefs.putUShort("start", (uint16_t)startMin);

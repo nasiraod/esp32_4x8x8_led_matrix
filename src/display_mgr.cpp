@@ -65,7 +65,9 @@ static uint32_t   g_nextBar    = 0;
 static Preferences g_prefs;
 static bool       g_mirror     = false;   // measured: no inversion needed here
 static bool       g_flip       = false;   // user 180-degree rotation
-static bool       g_screen     = true;    // false = MAX7219 in shutdown
+static bool       g_screen     = true;    // false = MAX7219 in shutdown. Never saved.
+static time_t     g_wakeEpoch  = 0;       // 0 = no "screen off for/until" pending
+static uint32_t   g_wakeCheckAt = 0;
 static uint8_t    g_hwIndex    = DEFAULT_HW_INDEX;
 
 static String   g_built      = "\x01";   // message the column array was built from
@@ -829,7 +831,6 @@ static void saveSettings() {
   g_prefs.putUChar("clkstyle", (uint8_t)g_clockStyle);
   g_prefs.putUChar("clkfont",  (uint8_t)g_clockFont);
   g_prefs.putUChar("flip",     g_flip ? 1 : 0);
-  g_prefs.putUChar("screen",   g_screen ? 1 : 0);
   g_prefs.putULong("tmdur",    g_tmDuration);
   g_prefs.putString("clkfmt",  g_clockFmt);
   if (g_messageSet) g_prefs.putString("msg", g_message);
@@ -847,7 +848,11 @@ void begin() {
   if (st <= (uint8_t)CLK_HMS_BIG) g_clockStyle = (ClockStyle)st;
   g_clockFont = g_prefs.getUChar("clkfont", (uint8_t)CFONT_BIG) ? CFONT_BIG : CFONT_STOCK;
   g_flip      = g_prefs.getUChar("flip", 0) != 0;
-  g_screen    = g_prefs.getUChar("screen", 1) != 0;
+  // Always on at boot. The screen used to be saved, so a power cut while it was
+  // off brought it back dark with nothing to say why. The sleep window is the
+  // thing that is stored; it darkens the screen again once the clock is set.
+  g_screen    = true;
+  g_prefs.remove("screen");   // drop the value an older build saved
 
   const uint8_t md = g_prefs.getUChar("mode", (uint8_t)MODE_TEXT);
   if (md <= (uint8_t)MODE_TIMER) g_mode = (DispMode)md;
@@ -876,8 +881,6 @@ void begin() {
   mx.control(MD_MAX72XX::INTENSITY, g_intensity);
   mx.control(MD_MAX72XX::SHUTDOWN, g_screen ? MD_MAX72XX::OFF : MD_MAX72XX::ON);
   mx.clear();
-  if (!g_screen)
-    Serial.println(F("[disp] screen is OFF (saved) - send 'screen on' to wake it"));
   g_dirty = true;
 
   // On the core this runs on (the loop's), not the one WiFi uses. Priority is
@@ -902,6 +905,13 @@ void tick() {
   // An alert's own timeout - same "latch it, let the rebuild below pick up the
   // change" shape as the timer-done check above.
   if (g_alertActive && (int32_t)(now - g_alertUntil) >= 0) endAlert();
+
+  // "screen off for/until": the device keeps the deadline and acts on it itself.
+  if (g_wakeEpoch && (int32_t)(now - g_wakeCheckAt) >= 0) {
+    g_wakeCheckAt = now + 250;
+    const time_t t = time(nullptr);
+    if (t >= 100000 && t >= g_wakeEpoch) setScreen(true);       // also clears the deadline
+  }
 
   if (g_saveDirty && (int32_t)(now - g_saveAt) >= 0) saveSettings();
 
@@ -1052,6 +1062,7 @@ const char *clockStyleName() {
 }
 
 void setScreen(bool on) {
+  g_wakeEpoch = 0;            // any change of mind cancels a pending timer
   {
     HwLock lock;
     g_screen = on;
@@ -1063,6 +1074,12 @@ void setScreen(bool on) {
   pwmRefresh();
 }
 bool screen() { return g_screen; }
+
+void screenOffUntil(time_t wake) {
+  setScreen(false);                 // clears any earlier deadline...
+  g_wakeEpoch = wake;               // ...then sets this one
+}
+time_t wakeEpoch() { return g_wakeEpoch; }
 
 // ---- level-0 software dimming (see the block near markSave) ----------------
 bool setFloor(uint8_t pct, uint16_t hz) {

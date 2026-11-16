@@ -182,7 +182,7 @@ void loop() {
     const char c = (char)Serial.read();
     if (c == '\n' || c == '\r') {
       if (serialBuf.length()) {
-        const String reply = Cmd::handle(serialBuf);
+        const String reply = Cmd::handle(serialBuf, Cmd::SRC_SERIAL);
         if (reply.length()) Serial.println(reply);
         serialBuf = "";
       }

@@ -47,7 +47,6 @@
 // Networking
 // ---------------------------------------------------------------------------
 #define TCP_PORT                23
-#define TCP_MAX_CLIENTS         4
 
 #define AP_PASSWORD             "ledpanel123"   // >= 8 chars, WPA2 minimum
 #define WIFI_CONNECT_TIMEOUT_MS 30000UL         // spec: 30s to associate
