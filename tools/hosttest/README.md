@@ -50,6 +50,10 @@ alert bodies are **copied from the real file**, not reinvented — a fake that
 quietly differs from the real thing would prove nothing. If you change those
 semantics in `display_mgr.cpp`, change them here too.
 
+If no C++ compiler is installed (the owner's Windows PC has none), `pip install
+--target <some temp folder> ziglang` and put that folder on `PYTHONPATH`; keep it
+out of the repository and out of PlatformIO's own Python environment.
+
 When changing `knobui.cpp`, it is worth confirming the tests can still fail:
 break something on purpose (drop the `wake()` check, remove the timeout) and
 check that a test goes red.

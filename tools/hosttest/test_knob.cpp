@@ -431,6 +431,16 @@ TEST(bright_long_press_undoes_it) {
   CHECK(idle() && Display::intensity() == 5 && !Display::alertActive());
 }
 
+TEST(bright_long_press_during_a_dimmed_sleep_window_keeps_the_users_level) {
+  fresh(); Display::setDimOverride(1);                   // sleep window dimming over level 5
+  cw(4); click();                                        // into BRIGHT
+  CHECK_STR(Display::alertText(), "{sun}1");             // shows what the panel is at
+  cw(3); CHECK(Display::intensity() == 4);
+  lng();
+  CHECK(Display::userIntensity() == 5);                  // NOT overwritten by the dim level
+  CHECK(Display::dimOverride() == 1 && Display::intensity() == 1);
+}
+
 // --- clock style --------------------------------------------------------------
 
 static void enterStyle() { fresh(); cw(5); click(); }

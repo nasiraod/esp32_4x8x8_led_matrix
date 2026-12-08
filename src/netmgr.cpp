@@ -318,6 +318,7 @@ static void onConnected() {
     WiFi.softAPdisconnect(true);
     WiFi.mode(WIFI_STA);
   }
+  g_apSsid = "";               // so `wifi status` shows ap= only while the AP exists
 
   configTime(0, 0, "pool.ntp.org", "time.nist.gov");
   setenv("TZ", g_tz.c_str(), 1);
@@ -463,16 +464,19 @@ void begin() {
 }
 
 void tick() {
+  // The web server is serviced in EVERY state - above all the portal, whose whole
+  // job is serving the setup page. This call used to sit below the portal branch's
+  // return, so in setup mode DNS answered, phones were pointed here, and no page
+  // ever loaded. Never touch the server before its socket exists, though (same
+  // trap as a premature begin()).
+  if (g_serverUp) server.handleClient();
+
   if (g_state == NET_PORTAL) {
     if (g_dnsUp) dns.processNextRequest();
     portalHunt();
     if (WiFi.status() == WL_CONNECTED) onConnected();
     return;
   }
-
-  // Control GUI is reachable in every state - but never touch the server
-  // before its socket exists (same trap as the premature begin()).
-  if (g_serverUp) server.handleClient();
 
   if (g_state == NET_CONNECTING) {
     if (WiFi.status() == WL_CONNECTED) { onConnected(); return; }

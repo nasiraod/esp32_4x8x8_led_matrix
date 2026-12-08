@@ -16,19 +16,12 @@
 #define LF "\n"
 
 // ---------------------------------------------------------------------------
-// 4x MAX7219 panel on an ESP32, controlled over TCP and USB serial.
+// LED matrix panel firmware: setup() and loop().
 //
-//   Modes    : text / stopwatch / clock
-//   Control  : TCP port 23 and USB serial (115200) - one shared parser, so a
-//              command behaves identically on either. Send `help` for the list.
-//   Wi-Fi    : starts an AP config portal when it has no saved network, or
-//              falls back to one after 30s failing to associate or 30s of a
-//              dropped link, while still hunting for the saved SSID.
-//
-// BLE was removed deliberately. On this board the Bluetooth controller hangs
-// the system at startup and shifts the UART baud by exactly 26/40 - the ESP32
-// crystal ratio - with or without WiFi running. WiFi alone is rock solid, so
-// TCP carries the remote-control role instead.
+// Everything runs cooperatively from loop() - each module has a tick() that must
+// return quickly. Control arrives over HTTP, TCP :23, BLE, USB serial and a
+// rotary knob; all but the knob go through the one parser in commands.cpp.
+// Start with AGENTS.md, which maps the modules and the traps.
 // ---------------------------------------------------------------------------
 
 static String serialBuf;
@@ -94,7 +87,7 @@ void setup() {
   Serial.begin(115200);
   delay(200);
   Serial.println();
-  Serial.println(F("LEDPanel starting (WiFi + serial, no BLE)"));
+  Serial.println(F("LEDPanel starting"));
   Serial.print(F("[build] ")); Serial.println(buildId());
 
   Serial.printf("[clk] boot xtal=%uMHz cpu=%uMHz apb=%u\n",
@@ -134,7 +127,7 @@ void setup() {
   Tcp::begin();
   Ota::begin();     // rollback check; ArduinoOTA starts once WiFi is up
   Sleep::begin();   // load the saved off/dim schedule
-  Ble::begin();     // retry on rev 3 silicon - see config.h
+  Ble::begin();     // Nordic UART; modem sleep is off on rev-0 silicon
   KnobUi::begin();
   Encoder::begin(); // knob pins + interrupts; harmless with nothing wired up
 

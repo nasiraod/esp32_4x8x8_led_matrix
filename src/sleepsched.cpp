@@ -13,7 +13,6 @@ static int      g_start  = 0;       // minutes past midnight
 static int      g_end    = 0;
 static int      g_dim    = -1;      // <0 = blank the screen, else brightness
 static int8_t   g_inWin  = -1;      // last known state; -1 = not yet evaluated
-static uint8_t  g_savedBright = 5;  // brightness to restore when waking
 
 // What we ACTUALLY did on entering, so leaving can undo exactly that. Undoing
 // based on the current config instead is wrong when the schedule is changed
@@ -43,8 +42,7 @@ static bool insideWindow(int nowMin) {
 static void enterSleep() {
   if (g_applied != APPLIED_NOTHING) return;       // already applied
   if (g_dim >= 0) {
-    g_savedBright = Display::intensity();
-    Display::setIntensity((uint8_t)g_dim);
+    Display::setDimOverride(g_dim);               // not saved: see setDimOverride()
     Serial.print(F("[sleep] entering window - dimming to "));
     Serial.println(g_dim);
   } else {
@@ -57,9 +55,8 @@ static void enterSleep() {
 static void leaveSleep() {
   if (g_applied == APPLIED_NOTHING) return;       // nothing to undo
   if (g_applied >= 0) {
-    Display::setIntensity(g_savedBright);
-    Serial.print(F("[sleep] leaving window - brightness back to "));
-    Serial.println(g_savedBright);
+    Display::setDimOverride(-1);                  // back to the user's own level
+    Serial.println(F("[sleep] leaving window - dimming off"));
   } else {
     Display::setScreen(true);
     Serial.println(F("[sleep] leaving window - screen on"));

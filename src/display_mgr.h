@@ -29,8 +29,8 @@ enum TextFont : uint8_t { FONT_NORMAL, FONT_NARROW };
 // choosing "big" on hmbar gives taller digits and no bar.
 enum ClockFont : uint8_t { CFONT_STOCK, CFONT_BIG };
 
-// Clock layouts. 32 columns cannot hold six readable digits (5.3 columns each
-// including separators), so each style trades something different away.
+// Clock layouts. They date from a 32-column panel, which could not hold six tall
+// digits, so most trade something away; the 40-column panel can (CLK_HMS_BIG).
 //
 // CLK_HMS_BIG is appended after CLK_CUSTOM rather than inserted next to
 // CLK_HMS, so a style value already saved in NVS keeps its meaning across
@@ -79,7 +79,18 @@ void     setSpeed(uint16_t ms);
 uint16_t speed();
 
 void    setIntensity(uint8_t v);
-uint8_t intensity();
+uint8_t intensity();          // what the panel is at now (the dim override, if any)
+uint8_t userIntensity();      // the level the user chose - the one that is saved
+
+// The sleep window's dimming: changes the panel without touching the saved level.
+// -1 clears it. Any setIntensity() clears it too, so a manual change stands.
+void setDimOverride(int level);
+int  dimOverride();           // -1 when none
+
+// For an OTA, which borrows the display: while held, nothing is written to flash,
+// so the borrowed state ("OTA 45%") can never become the saved one.
+void holdSaves(bool hold);
+void restoreMessage(const String &s, bool wasSet);   // put a message back exactly
 
 // Level 0 is dimmed below the MAX7219's hardware minimum by switching the chip
 // off and on quickly: lit for `pct` percent (5-100, where 100 disables it) of

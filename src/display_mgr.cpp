@@ -56,7 +56,9 @@ static DispMode   g_mode       = MODE_TEXT;
 static ScrollPref g_scroll     = SCROLL_AUTO;
 static Justify    g_just       = JUST_LEFT;
 static uint16_t   g_speed      = 40;
-static uint8_t    g_intensity  = 5;
+static uint8_t    g_intensity  = 5;       // the level the USER chose; this is what is saved
+static int8_t     g_dimOverride = -1;     // >=0: the sleep window is dimming to this. Never saved.
+static bool       g_holdSaves  = false;   // true while an OTA borrows the display
 static String     g_clockFmt   = DEFAULT_CLOCK_FORMAT;
 static ClockStyle g_clockStyle = CLK_HM_BAR;
 static TextFont   g_textFont   = FONT_NORMAL;
@@ -124,6 +126,11 @@ static uint32_t g_saveAt     = 0;
 #define SAVE_DELAY_MS 2000UL
 
 static void markSave() { g_saveDirty = true; g_saveAt = millis() + SAVE_DELAY_MS; }
+
+// What the chip is actually set to.
+static uint8_t effectiveIntensity() {
+  return g_dimOverride >= 0 ? (uint8_t)g_dimOverride : g_intensity;
+}
 
 // ---------------------------------------------------------------------------
 // Dimming below the hardware minimum.
@@ -284,7 +291,7 @@ static void pwmTaskFn(void *) {
 // call at any time and from any task; calling it when nothing changed is a no-op.
 static void pwmRefresh() {
   if (!g_gpt) return;                             // the task has not finished starting
-  const bool want = g_pwmArmed && g_intensity == 0 && g_screen && g_floorPct < 100;
+  const bool want = g_pwmArmed && effectiveIntensity() == 0 && g_screen && g_floorPct < 100;
   if (want) {
     s_onUs  = pwmOnUs();
     s_offUs = pwmOffUs();
@@ -749,7 +756,7 @@ static inline uint8_t bitrev8(uint8_t v) {
   return v;
 }
 
-// Blit a 32-column window starting at `offset` into the panel.
+// Blit a PANEL_COLUMNS-wide window starting at `offset` into the panel.
 static void blit(int32_t offset) {
   if (!g_screen) return;      // drivers are in shutdown; nothing to send
 
@@ -913,7 +920,7 @@ void tick() {
     if (t >= 100000 && t >= g_wakeEpoch) setScreen(true);       // also clears the deadline
   }
 
-  if (g_saveDirty && (int32_t)(now - g_saveAt) >= 0) saveSettings();
+  if (g_saveDirty && !g_holdSaves && (int32_t)(now - g_saveAt) >= 0) saveSettings();
 
   if (!g_pwmArmed && now > PWM_ARM_AFTER_MS) { g_pwmArmed = true; pwmRefresh(); }
 
@@ -1021,6 +1028,7 @@ uint16_t speed()           { return g_speed; }
 
 void setIntensity(uint8_t v) {
   g_intensity = v > 15 ? 15 : v;
+  g_dimOverride = -1;         // a deliberate level wins over the sleep window's dimming
   markSave();
   {
     HwLock lock;
@@ -1028,7 +1036,32 @@ void setIntensity(uint8_t v) {
   }
   pwmRefresh();               // level 0 starts the software dimming, anything else stops it
 }
-uint8_t intensity() { return g_intensity; }
+uint8_t intensity()     { return effectiveIntensity(); }
+uint8_t userIntensity() { return g_intensity; }
+int     dimOverride()   { return g_dimOverride; }
+
+// Temporary dimming that leaves the user's own level alone. It used to go through
+// setIntensity(), which SAVES: a reboot inside a dimmed window then came back with
+// the dim level as "the" brightness, and kept it after the window ended.
+void setDimOverride(int level) {
+  g_dimOverride = (int8_t)(level < 0 ? -1 : (level > 15 ? 15 : level));
+  {
+    HwLock lock;
+    mx.control(MD_MAX72XX::INTENSITY, effectiveIntensity());
+  }
+  pwmRefresh();
+}
+
+void holdSaves(bool hold) {
+  if (hold && g_saveDirty) saveSettings();      // do not lose a change made just before
+  g_holdSaves = hold;
+}
+
+void restoreMessage(const String &s, bool wasSet) {
+  g_message    = s;
+  g_messageSet = wasSet;
+  g_dirty      = true;
+}
 
 void setClockFormat(const String &f) {
   g_clockFmt   = f;
@@ -1152,7 +1185,7 @@ void setHwType(uint8_t idx) {
   {
     HwLock lock;
     mx.setModuleType(HW_TYPES[idx]);
-    mx.control(MD_MAX72XX::INTENSITY, g_intensity);
+    mx.control(MD_MAX72XX::INTENSITY, effectiveIntensity());
     mx.clear();
   }
   g_dirty = true;

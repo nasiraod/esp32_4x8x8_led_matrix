@@ -42,7 +42,8 @@ static uint8_t  s_item  = I_CLOCK;
 static uint32_t s_last  = 0;                // millis() of the latest input
 
 // What to put back if an adjuster is cancelled.
-static uint8_t    s_origBright = 0;
+static uint8_t    s_origBright = 0;         // the user's level...
+static int        s_origDim    = -1;        // ...and any sleep-window dimming over it
 static ClockStyle s_origStyle  = CLK_HM_BAR;
 static DispMode   s_origMode   = MODE_CLOCK;
 
@@ -117,7 +118,8 @@ static uint8_t itemForMode() {
 // ---------------------------------------------------------------------------
 
 static void enterBright() {
-  s_origBright = Display::intensity();
+  s_origBright = Display::userIntensity();
+  s_origDim    = Display::dimOverride();
   s_state = S_BRIGHT;
   showBright();
 }
@@ -275,6 +277,7 @@ void longPress() {
     case S_TIMER:  leave();    break;       // nothing applied yet
     case S_BRIGHT:
       Display::setIntensity(s_origBright);
+      if (s_origDim >= 0) Display::setDimOverride(s_origDim);
       leave();
       break;
     case S_STYLE:

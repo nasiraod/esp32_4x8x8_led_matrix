@@ -16,6 +16,7 @@ namespace Display {
 static DispMode   g_mode       = MODE_CLOCK;
 static bool       g_screen     = true;
 static uint8_t    g_intensity  = 5;
+static int        g_dimOverride = -1;
 static ClockStyle g_clockStyle = CLK_HMS_BIG;
 
 // alert - same shape as the real one: independent of g_mode, cancelled by setMode
@@ -52,8 +53,11 @@ bool alertActive() { return g_alertActive; }
 void setScreen(bool on) { g_screen = on; }
 bool screen() { return g_screen; }
 
-void setIntensity(uint8_t v) { g_intensity = v > 15 ? 15 : v; }
-uint8_t intensity() { return g_intensity; }
+void setIntensity(uint8_t v) { g_intensity = v > 15 ? 15 : v; g_dimOverride = -1; }
+uint8_t intensity() { return g_dimOverride >= 0 ? (uint8_t)g_dimOverride : g_intensity; }
+uint8_t userIntensity() { return g_intensity; }
+void setDimOverride(int l) { g_dimOverride = l < 0 ? -1 : (l > 15 ? 15 : l); }
+int dimOverride() { return g_dimOverride; }
 
 void setClockStyle(ClockStyle s) { g_clockStyle = s; }
 ClockStyle clockStyle() { return g_clockStyle; }
@@ -98,6 +102,7 @@ String alertText() { return g_alertText; }
 void fakeReset() {
   g_mode = MODE_CLOCK; g_screen = true; g_intensity = 5; g_clockStyle = CLK_HMS_BIG;
   g_alertActive = false; g_alertText = "";
+  g_dimOverride = -1;
   g_swRunning = false; g_swAccum = 0; g_swStart = 0;
   g_tmDuration = g_tmRemain = 5 * 60 * 1000UL; g_tmRunning = false; g_tmStart = 0;
 }

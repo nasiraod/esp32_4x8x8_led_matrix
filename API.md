@@ -7,7 +7,7 @@ For hardware/build/flash instructions see `README.md`; this document covers
 comes back.
 
 Every example reply in this document was captured from a live device
-(firmware built 2026-11-15, branch `ble-errata-test`), not written from
+(firmware built November–December 2026), not written from
 memory — except the dates and times inside `screen off for/until` replies,
 which are illustrative. If the device's `build` reply is later than that,
 treat anything here that looks version-sensitive as a hint, not a guarantee —
@@ -108,8 +108,8 @@ itself contain spaces.
 | Align | `align left\|center\|right` | Text justification. **No bare-query form.** | `align left` → `OK align left` |
 | Font | `font [normal\|narrow]` | `normal` = full 5×7 ASCII; `narrow` = 3×8 caps-only, ~34% narrower. Bare: query (format differs — see note below). | `font` → `font=normal (normal\|narrow; narrow is 3x8 uppercase)` |
 | Speed | `speed <ms>` | Scroll step interval, range **5–1000**. ⚠️ **No real bare-query form** — see §6 gotcha. | `speed 40` → `OK speed 40` |
-| Brightness | `bright <0-15>` / `brightness <0-15>` | Panel intensity. Levels 1-15 are hardware intensity; **level 0 is additionally dimmed in software** below the chip's minimum (see `bright floor`). ⚠️ **Bare `bright` sets it to 0** — see §6 gotcha, this is not a query. | `bright 8` → `OK bright 8` |
-| Brightness floor | `bright floor [<5-100> [<hz>]]` | How dim level 0 is: lit for `<5-100>`% of each cycle (default 20; **100 turns the software dimming off**) at `<hz>` (200-4000, default 1000). Persisted. Bare `bright floor` is a **query** and does not change brightness — it is the one safe bare form under `bright`. Rejects a combination that would make an on or off phase shorter than 60 µs. `bright floor stats` reports how late the switching edges were (add `reset` to start a new window). The switching starts 15 s after boot. | `bright floor` → `bright floor 20% @1000Hz level0=pwm lit=20.1% toggles=84937` |
+| Brightness | `bright [0-15]` / `brightness [0-15]` | **Bare: query** (`bright 5`). With a number: set the panel intensity; anything that is not 0-15 is an `ERR` and changes nothing. Levels 1-15 are hardware intensity; **level 0 is additionally dimmed in software** below the chip's minimum (see `bright floor`). | `bright` → `bright 5`; `bright 8` → `OK bright 8` |
+| Brightness floor | `bright floor [<5-100> [<hz>]]` | How dim level 0 is: lit for `<5-100>`% of each cycle (default 20; **100 turns the software dimming off**) at `<hz>` (200-4000, default 1000). Persisted. Bare `bright floor` is a query. Rejects a combination that would make an on or off phase shorter than 60 µs. `bright floor stats` reports how late the switching edges were (add `reset` to start a new window). The switching starts 15 s after boot. | `bright floor` → `bright floor 20% @1000Hz level0=pwm lit=20.1% toggles=84937` |
 | Screen | `screen [on\|off\|toggle\|off for <duration>\|off until <HH:MM>]` | MAX7219 hardware shutdown — the light and nothing else, so brightness is exactly what it was when it comes back. **Bare `screen` is the status line**, not a no-op. `on` cancels any timer; plain `off` clears one. `off for <duration>` / `off until <HH:MM>` turn it off and **the device turns it back on by itself** at the stored deadline (replies `OK screen off until 2026-11-16 06:00`, the local wake time); `until` means the *next* occurrence, so a time already passed today — or the current minute — is tomorrow. Timers need a synced clock (`ERR clock not synced yet`) and are **not saved**. **Never saved across a reboot**: it always comes up lit. | `screen off for 2:30` → `OK screen off until 2026-11-15 23:41` |
 | Flip | `flip on\|off\|toggle` | 180° rotation, for upside-down mounting. Bare `flip` is a no-op that reports `OK flip on\|off`. | `flip on` → `OK flip on` |
 | Mirror | `mirror on\|off` | Panel wiring compensation; not normally needed. **No bare-query form** (unlike `flip`). | `mirror off` → `OK mirror off` |
@@ -118,11 +118,11 @@ itself contain spaces.
 | Timer | `timer <dur>\|start\|stop\|toggle\|reset` | `<dur>` sets **and starts** a countdown (see §2.1 for syntax); switches to timer mode. Bare/`status`: query. | `timer 5m` → `OK timer 5m00s running` |
 | Clock style | `clock hmbar\|hmblink\|ms\|hms\|hmsbig\|custom <strftime>` | Switches to clock mode. `hmsbig` needs ≥39 columns (this panel has 40) or silently falls back to `hms`'s narrow digits. `custom` takes a strftime format string as free text. Bare/`status`: query. | `clock hms` → `OK clock hms` |
 | Clock font | `clock font <stock\|big>` | `stock` = 5×7 with room for the `hmbar` seconds bar; `big` = 8-row digits, no bar room. **No bare-query form** — `clock font` alone errors; the current value is only visible via `clock` (bare) or `status`. | `clock font big` → `OK clock font big` |
-| Timezone | `tz [<posix-tz>]` | Bare: query. With an argument: set and apply immediately (affects clock mode and NTP-derived time). | `tz America/Denver`→ wrong; use POSIX form, e.g. `tz MST7MDT,M3.2.0,M11.1.0` |
+| Timezone | `tz [<posix-tz>]` | Bare: query. With an argument: set and apply immediately (affects clock mode and NTP-derived time). Saved. The default until one is saved is `PDT7` (UTC-7 all year; POSIX signs are reversed). | `tz America/Denver`→ wrong; use POSIX form, e.g. `tz MST7MDT,M3.2.0,M11.1.0` |
 | BLE | `ble [on\|off]` | Bare: query name/address/UUID/connection state. `on`/`off` toggles **advertising only** (the stack stays initialised; an existing connection is not dropped by `off`). Errors if BLE was not compiled into this build. | `ble` → `ble advertising name=LEDPanel addr=AA:BB:CC:DD:EE:FF uuid=6E400001-...` |
 | Knob | `knob [cw\|ccw [n]\|click\|long\|steps 1\|2\|4\|reverse on\|off]` | The rotary-encoder interface — see §2.3. Bare: query state and wiring diagnostics. `cw`/`ccw`/`click`/`long` **act**: they inject exactly the events the physical knob produces. `steps`/`reverse` tune a real encoder (persisted). | `knob` → `knob state=idle steps=4 reverse=off detents=0 edges=0 sw=up pins=32/33/25`; `knob click` → `OK knob idle` |
 | WiFi | `wifi status\|set <ssid> [pass]\|clear\|portal` | `status` is open. **`set`, `clear` and `portal` are serial-only.** `set` saves credentials and connects (SSID/password are case-preserved; an SSID containing a space cannot be passed this way — use the captive portal form instead). `clear` forgets credentials and opens the portal. `portal` forces the portal up without clearing anything. | `wifi status` → `wifi=connected ip=192.168.1.187 ssid=MyNet ap=` (`ap=` is only non-empty while the SoftAP portal is actually running) |
-| Sleep window | `sleep [<HH:MM> <HH:MM> [dim 0-15] \| off]` | The spec's nightly window: off at the first time, on at the second; may wrap midnight; the two must differ. Times accept `6:00`, `06:00`, `600`, `0600`, each with an optional trailing `h`. Changing or disabling it **takes effect immediately**; `off` lights the screen if the window had darkened it. It acts only on entering/leaving the window, so a manual `screen on` mid-window stands. **Saved**, and re-applied after a reboot once the clock is set. The optional `dim` (0-15 instead of blanking) is this device's own extension and is the only thing that adds ` dim=N` to a reply. Bare `sleep` reports. | `sleep 22:30 04:30` → `OK sleep 22:30-04:30`; `sleep` → `OK sleep off` |
+| Sleep window | `sleep [<HH:MM> <HH:MM> [dim 0-15] \| off]` | The spec's nightly window: off at the first time, on at the second; may wrap midnight; the two must differ. Times accept `6:00`, `06:00`, `600`, `0600`, each with an optional trailing `h`. Changing or disabling it **takes effect immediately**; `off` lights the screen if the window had darkened it. It acts only on entering/leaving the window, so a manual `screen on` mid-window stands. **Saved**, and re-applied after a reboot once the clock is set. The optional `dim` (0-15 instead of blanking) is temporary — the saved brightness is untouched, `bright` reports the dimmed level while the window is active, and a manual `bright` during the window stays after it ends. It is this device's own extension and is the only thing that adds ` dim=N` to a reply. Bare `sleep` reports. | `sleep 22:30 04:30` → `OK sleep 22:30-04:30`; `sleep` → `OK sleep off` |
 
 ### 2.1 Duration and speed syntax
 
@@ -386,6 +386,10 @@ firmware at build time — treat as a secret, not a public default):
   `"OK - rebooting into the new firmware"` on success, `500` + an error
   string on failure (old firmware is kept and continues running).
 
+A failed update restores whatever the panel was showing and flashes `OTA ERR`
+for 5 s (it is an ordinary alert, so `alert=` reports it). A request with the
+wrong password gets `401` and does not touch the display.
+
 The device self-tests a freshly flashed image for 30 seconds before
 committing to it, with up to 3 boot attempts, before automatically rolling
 back to the previous working image if it never stabilizes. A command sent
@@ -396,21 +400,14 @@ re-check `build`," not as a protocol error.
 
 ## 6. Known gotchas
 
-- **`bright` with no argument is not a query — it sets brightness to 0**,
-  visibly blanking the panel. There is no bare-query form for brightness;
-  read it from `status` or `/api/status` instead. (`speed` with no argument
-  is safe — it happens to always fail its 5–1000 bounds check and errors
-  instead of applying — but do not rely on that distinction; just always
-  pass an argument to both.)
 - **Bare-query support is inconsistent across commands** — this is the
   existing behavior, not a simplification on this document's part:
-  - Have a bare-query form: `mode`, `font`, `hw`, `clock`, `tz`, `wifi`,
+  - Have a bare-query form: `bright`, `mode`, `font`, `hw`, `clock`, `tz`, `wifi`,
     `sleep`, `timer`, `alert`, `flash`, `ble`, `knob`, `diag`.
   - Bare `screen` and `status` return the spec's status line. Bare `flip` is a
     harmless no-op that replies `OK flip on|off`.
   - Bare input **errors**: `scroll`, `align`, `mirror`, `sw`, `text`,
-    `clock font`, `speed` (coincidentally, per above).
-  - Bare input is **dangerous**: `bright` (sets to 0 — see above). `bright floor` bare is safe: it is parsed before the number, and only reports.
+    `clock font`, `speed`.
 
   When scripting against this device, always pass an explicit argument
   unless you have specifically confirmed the bare behavior of that command

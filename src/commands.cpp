@@ -426,8 +426,9 @@ String handle(const String &raw, Source src) {
 
   if (verb == "hw") {
     if (rest.isEmpty()) return String("hw=") + Display::hwType() + " (0-7)";
+    if (!isPlainInt(rest)) return "ERR hw 0-7";        // toInt() would read "abc" as 0
     const long v = rest.toInt();
-    if (v < 0 || v > 7) return "ERR hw 0-7";
+    if (v > 7) return "ERR hw 0-7";
     Display::setHwType((uint8_t)v);
     return String("OK hw ") + Display::hwType();
   }
@@ -471,8 +472,12 @@ String handle(const String &raw, Source src) {
       return out;
     }
 
+    // Bare = query. It used to fall through to toInt(), which reads "" (and any
+    // word) as 0 - a valid level - so asking the brightness blanked the panel.
+    if (rest.isEmpty()) return String("bright ") + Display::intensity();
+    if (!isPlainInt(rest)) return "ERR bright 0-15";
     const long v = rest.toInt();
-    if (v < 0 || v > 15) return "ERR bright 0-15";
+    if (v > 15) return "ERR bright 0-15";
     Display::setIntensity((uint8_t)v);
     return String("OK bright ") + Display::intensity();
   }
@@ -578,7 +583,8 @@ String handle(const String &raw, Source src) {
 
 
   // -------------------------------------------------------------------------
-  // Errata probe. Temporary - branch ble-errata-test only.
+  // Errata probe (serial-only apart from `diag chip`). Kept because it is how
+  // the rev-0 clock-switch hang was reproduced and can be reproduced again.
   //
   // Testing [CPU-3.5] "The CPU Crashes When the Clock Frequency Switches",
   // which affects ESP32 revision v0.0 ONLY and is fixed in v1.0. PlatformIO

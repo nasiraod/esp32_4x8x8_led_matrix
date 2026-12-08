@@ -23,6 +23,10 @@ static TextFont   g_saveFont;
 static ScrollPref g_saveScroll;
 static DispMode   g_saveMode;
 static String     g_saveMsg;
+static bool       g_saveMsgSet;
+static uint16_t   g_saveFlash;
+static bool       g_saveScreen;
+static time_t     g_saveWake;
 
 // ---------------------------------------------------------------------------
 
@@ -138,24 +142,32 @@ static void rollbackIfNeeded() {
 // ---------------------------------------------------------------------------
 
 void uploadBegin() {
+  if (g_active) return;
   g_active  = true;
   g_lastPct = -1;
   Serial.println(F("[ota] update starting"));
+
+  // Nothing is written to flash from here on, so what the update paints can never
+  // become the saved mode or message - whether it succeeds, fails or loses power.
+  Display::holdSaves(true);
+  Display::cancelAlert();                       // first, so flashSpeed() is the saved one
 
   g_saveFont   = Display::textFont();
   g_saveScroll = Display::scroll();
   g_saveMode   = Display::mode();
   g_saveMsg    = Display::message();
+  g_saveMsgSet = Display::messageWasSet();
+  g_saveFlash  = Display::flashSpeed();
+  g_saveScreen = Display::screen();
+  g_saveWake   = Display::wakeEpoch();
 
   Display::setScreen(true);                     // so progress is visible
-  Display::setMode(MODE_TEXT);                  // also cancels any active alert
+  Display::setMode(MODE_TEXT);
   Display::clearFlash();                        // a blink would hide "OTA nn%" mid-flash
 
-  // "OTA 45%" is 37 columns in the stock font, so it would auto-scroll - and
-  // because the string changes every percent, each rebuild reset the scroll to
-  // off-screen and it never appeared at all. The narrow font fits the whole
-  // label ("OTA 100%" is 30 of 32 columns), and scrolling is forced off so any
-  // future label truncates rather than vanishing.
+  // In the narrow font the whole label always fits. Scrolling is forced off: the
+  // string changes every percent, each rebuild would restart a scroll from
+  // off-screen, and it would never be seen at all.
   Display::setTextFont(FONT_NARROW);
   Display::setScroll(SCROLL_OFF);
 
@@ -163,16 +175,40 @@ void uploadBegin() {
 }
 
 void uploadProgress(size_t done, size_t total) {
+  esp_task_wdt_reset();                         // even for a body we are ignoring
+  if (!g_active) return;
   if (total) showPct((unsigned)((done * 100) / total));
-  else       esp_task_wdt_reset();
+}
+
+// Put the display back as it was before uploadBegin().
+static void restoreDisplay() {
+  Display::setTextFont(g_saveFont);
+  Display::setScroll(g_saveScroll);
+  Display::setMode(g_saveMode);
+  Display::restoreMessage(g_saveMsg, g_saveMsgSet);
+  Display::setFlash(g_saveFlash);
+  if (!g_saveScreen) {
+    if (g_saveWake) Display::screenOffUntil(g_saveWake);
+    else            Display::setScreen(false);
+  }
+  Display::holdSaves(false);
 }
 
 void uploadEnd(bool ok) {
+  // The HTTP and ArduinoOTA paths both report failure for an upload that never
+  // started (wrong password). That must not touch the display at all.
+  if (!g_active) return;
   g_active = false;
-  Display::setMessage(ok ? "OTA OK" : "OTA FAIL");
-  Display::tick();
   Serial.printf("[ota] update %s\n", ok ? "succeeded" : "FAILED");
-  if (ok) armPending();                         // trust it only once it runs
+
+  if (ok) {
+    Display::setMessage("OTA OK");              // saves stay held until the reboot
+    Display::tick();
+    armPending();                               // trust it only once it runs
+  } else {
+    restoreDisplay();
+    Display::showAlert("OTA ERR", 5000);        // transient: reverts by itself
+  }
 }
 
 bool inProgress() { return g_active; }

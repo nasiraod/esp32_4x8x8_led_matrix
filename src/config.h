@@ -58,10 +58,10 @@
 // ---------------------------------------------------------------------------
 // BLE control surface (Nordic UART Service).
 //
-// BLE was previously removed: on the old ESP32-D0WDQ6 rev 0 board it hung the
-// system at startup and shifted the UART baud by exactly 26/40 - with or
-// without WiFi. This is a retry on ESP32-D0WD-V3 rev 3 silicon to see whether
-// that was a board fault. Set ENABLE_BLE to 0 to build it out entirely.
+// BLE works on both of this project's boards. It used to hang the original
+// ESP32-D0WDQ6 (silicon rev 0) within seconds; the cause was Bluetooth modem
+// sleep, which blesrv.cpp now turns off on that revision. Set ENABLE_BLE to 0 to
+// build it out entirely.
 // ---------------------------------------------------------------------------
 #ifndef ENABLE_BLE
 #define ENABLE_BLE 1
@@ -97,7 +97,10 @@
 #define OTA_BOOT_TRIES 3
 
 
-// Default POSIX timezone: Eastern (Toronto). Change at runtime with `tz <spec>`.
-#define DEFAULT_TZ              "EST5EDT,M3.2.0,M11.1.0"
-// Seconds fit now: the compact 4x7 digit font renders HH:MM:SS in 29 columns.
+// Default POSIX timezone, used only until `tz <spec>` has saved one: British
+// Columbia, UTC-7 all year (BC no longer changes its clocks). Note the POSIX sign
+// is backwards - "PDT7" means seven hours BEHIND UTC. A rule that still fell back
+// in November left the clock an hour slow in 2026.
+#define DEFAULT_TZ              "PDT7"
+// strftime format used by `clock custom` until another is given.
 #define DEFAULT_CLOCK_FORMAT    "%H:%M:%S"
