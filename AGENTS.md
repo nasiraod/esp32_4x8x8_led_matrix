@@ -208,6 +208,8 @@ Do **not** switch to the `stable` alias URL: it once half-installed a framework
 package that then broke every later build until it was deleted by hand.
 
 Libraries: `MD_MAX72XX` (3.5.x) and `NimBLE-Arduino` (2.x). **Not** MD_Parola.
+`lib/WebServer/` is a **patched copy** of the core's WebServer (see
+`lib/WebServer/PATCHED.md`); PlatformIO builds it instead of the bundled one.
 
 Partitions: `min_spiffs.csv` (two 1.875 MB app slots, for OTA). Firmware is about
 1.36 MB. NVS is at `0x9000`, size `0x5000`.
@@ -569,8 +571,25 @@ loop on purpose to exercise rollback.
   rev-0 clock switching is dangerous).
 - Never call `server.begin()` before `WiFi.mode()` — it asserts inside lwIP.
 - `server.handleClient()` must run in **every** state. It was skipped in portal mode
-  from the first commit until December 2026, so the setup page never loaded. The
-  fix has not yet been exercised with a phone on the AP.
+  from the first commit until December 2026, so the setup page never loaded. Fixed,
+  and checked with a phone on board 2's AP (December 2026).
+- **Never let the stock WebServer read a request line with its 5 s timeout.** A
+  client that sends bytes but no CR (a browser trying HTTPS on port 80, a port scan)
+  blocked `handleClient()` for 5 s + 5 s, which is the 10 s task watchdog: the board
+  reset, and in portal mode the AP vanished and came back. `lib/WebServer` shortens
+  the timeout to 400 ms while reading the request line and headers only; the timeout
+  also sets the socket **write** timeout, so it is restored before body and
+  response. A junk connection now costs about 1 s of loop time (measured).
+- **The setup page's network list is filled before the AP exists.** Scans are
+  paused while any phone is attached (they drop it), and a phone that has joined
+  before re-joins within a second or two, so a later scan never ran and the list was
+  empty. `startPortal()` does one blocking scan (about 3 s, nothing associated)
+  when the cache is empty; with no saved network it then refreshes only every
+  5 minutes (`PORTAL_LIST_REFRESH_MS`), with one it hunts every 20 s.
+  `portalHunt()` must not return early when no network is saved.
+- `startPortal()` disconnects from the router first. `wifi clear` / `wifi portal`
+  used to arrive still associated: `tick()` saw `WL_CONNECTED` and dropped the
+  portal straight back to "connected", and a scan then took 8 s.
 
 ### HTTP routes
 
@@ -721,7 +740,6 @@ Design it as ASCII art, review it rendered, then generate `icons.h`.
 Not verified on real hardware:
 
 - The rotary encoder (wiring, direction, detent size, switch bounce).
-- That the setup page loads in portal mode (needs a phone on the AP).
 - That the screen comes up lit after a real power cut while off.
 - Whether level-0 dimming is flicker-free to the eye.
 
