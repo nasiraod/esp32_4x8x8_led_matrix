@@ -337,6 +337,7 @@ not `/api/status`.
 | `sleep` | string \| null | the spec's nightly window as `"HH:MM-HH:MM"`, or `null` |
 | `time_epoch` | number | Unix time now, or `0` until the clock has synced |
 | `uptime_s` | number | seconds since boot |
+| `host` | string | mDNS name, `ledpanel-<mac>.local` |
 | `btn` | object or null | switch setup on a build with switches (`sw`, `role` per switch; `press`, `long` per slot 1-4), else `null` |
 | `ble` | string | `connected` \| `advertising` \| `idle` \| `off` |
 | `blename` | string | advertised BLE name (constant, `"LEDPanel"`) |

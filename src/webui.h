@@ -159,7 +159,8 @@ long press (chain with ;). Changes apply and are saved at once.</div>
 <div class="s" id="btnmsg" style="margin-top:8px"></div>
 <div class="row" style="margin-top:8px"><button onclick="btnReset()">Restore defaults</button></div></div>
 
-<div class="card"><h2>Network</h2><div class="s" id="net">-</div>
+<div class="card"><h2>Network</h2><div class="now" id="host" style="margin-bottom:4px">-</div>
+<div class="s" id="net">-</div>
 <a href="/wifi">Wi-Fi settings &rarr;</a></div>
 
 <div class="card"><h2>Sleep schedule</h2>
@@ -253,6 +254,7 @@ function refresh(){return fetch('/api/status').then(function(r){return r.json()}
   $('bleq').textContent=(b==='off')?'not running on this build'
     :(j.blename+'  ·  '+j.bleaddr);
   seg('bleadv','data-b',b==='connected'||b==='advertising'?'on':'off');
+  $('host').textContent=j.host||'';
   $('net').textContent='SSID '+j.ssid+' · '+j.ip+' · '+j.cols+' cols';
   $('slp').textContent='schedule: '+(j.sleepinfo||'off');
   btnDraw(j.btn);
