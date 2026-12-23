@@ -443,8 +443,9 @@ switch per role. Pins are read with `gpio_get_level()` and set up with
 `btn` status shows per-switch press counts, which is how to tell "no press seen"
 from "press seen, nothing happened" when the board is not on USB. Verified on board 2
 in December 2026: all six switches, press events and their effects (long presses
-were seen working on Sun only). The role layout is a placeholder, and editing the
-slots in the web GUI is not built.
+were seen working on Sun only). The role layout is a placeholder. The web page's
+**Buttons** card (`btn` object in `/api/status`, `null` without switches; built by
+`Switches::json()`) edits roles and slots by sending `btn` commands.
 
 ### `encoder.cpp`, `encoder_decode.h`, `knobui.cpp`
 Pins and ISR; pure decode/debounce logic; and what the events mean. `knobui` has no

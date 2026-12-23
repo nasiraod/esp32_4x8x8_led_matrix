@@ -28,6 +28,7 @@ padding:14px;margin-bottom:12px}
 .card h2{font-size:.7rem;text-transform:uppercase;letter-spacing:.09em;
 color:var(--mut);margin:0 0 10px}
 input[type=time]{width:100%;padding:11px;border-radius:11px;border:1px solid var(--line);background:#0c0e12;color:var(--fg);font-size:1rem;box-sizing:border-box}
+select{padding:8px;border-radius:9px;border:1px solid var(--line);background:#0c0e12;color:var(--fg);font-size:.95rem}
 input[type=text]{width:100%;padding:13px;border-radius:11px;border:1px solid var(--line);
 background:#0c0e12;color:var(--fg);font-size:1rem}
 small{font-size:.7rem;opacity:.75;font-weight:400}
@@ -150,6 +151,14 @@ blank for a flashing message that stays until you change it.</div></div>
 <div class="s" style="margin-top:8px">Nordic UART service &mdash; pair with nRF Connect
 or any BLE terminal, then send the same commands.</div></div>
 
+<div class="card" id="btncard" style="display:none"><h2>Buttons</h2>
+<div class="s">Each switch does one job. Slots run a command on a press and another on a
+long press (chain with ;). Changes apply and are saved at once.</div>
+<div id="btnsw"></div>
+<div id="btnslots"></div>
+<div class="s" id="btnmsg" style="margin-top:8px"></div>
+<div class="row" style="margin-top:8px"><button onclick="btnReset()">Restore defaults</button></div></div>
+
 <div class="card"><h2>Network</h2><div class="s" id="net">-</div>
 <a href="/wifi">Wi-Fi settings &rarr;</a></div>
 
@@ -197,6 +206,40 @@ function setSleep(){
  if(!a||!b){$('slp').textContent='pick both times';return}
  cmd('sleep '+a+' '+b+(d?' '+d:''));
 }
+var ROLES=['off','mode','enter','slot1','slot2','slot3','slot4'];
+function btnSay(t){$('btnmsg').textContent=t}
+function btnReset(){if(confirm('Restore the default switch layout?'))
+ cmd('btn reset').then(btnSay)}
+function btnRole(i,sel){cmd('btn role '+BTN.sw[i]+' '+sel.value).then(btnSay)}
+function btnSlot(s,which){var v=$('b'+which+s).value.trim();
+ cmd('btn slot '+(s+1)+' '+which+' '+(v||'none')).then(btnSay)}
+var BTN=null;
+function btnDraw(b){
+ if(!b){$('btncard').style.display='none';return}
+ $('btncard').style.display='';
+ if(!BTN){                       /* build once so typing is not interrupted */
+  var h='';
+  for(var i=0;i<b.sw.length;i++){
+   h+='<div class="lbl"><span>'+b.sw[i]+'</span><select id="br'+i+'" onchange="btnRole('+i+',this)">';
+   for(var r=0;r<ROLES.length;r++)h+='<option>'+ROLES[r]+'</option>';
+   h+='</select></div>'}
+  $('btnsw').innerHTML=h;
+  h='';
+  for(var s=0;s<4;s++){
+   h+='<div class="lbl"><span>Slot '+(s+1)+'</span></div>'+
+    '<div class="row"><input type="text" id="bpress'+s+'" placeholder="press">'+
+    '<button onclick="btnSlot('+s+',\'press\')">Save</button></div>'+
+    '<div class="row" style="margin-top:6px"><input type="text" id="blong'+s+'" placeholder="long press">'+
+    '<button onclick="btnSlot('+s+',\'long\')">Save</button></div>'}
+  $('btnslots').innerHTML=h;
+ }
+ BTN=b;
+ for(var i=0;i<b.sw.length;i++){var e=$('br'+i);if(document.activeElement!==e)e.value=b.role[i]}
+ for(var s=0;s<4;s++){
+  var p=$('bpress'+s),l=$('blong'+s);
+  if(document.activeElement!==p)p.value=b.press[s];
+  if(document.activeElement!==l)l.value=b.long[s]}
+}
 function seg(box,attr,val){var k=$(box).children;
  for(var i=0;i<k.length;i++)k[i].classList.toggle('on',k[i].getAttribute(attr)===val)}
 function refresh(){return fetch('/api/status').then(function(r){return r.json()})
@@ -212,6 +255,7 @@ function refresh(){return fetch('/api/status').then(function(r){return r.json()}
   seg('bleadv','data-b',b==='connected'||b==='advertising'?'on':'off');
   $('net').textContent='SSID '+j.ssid+' · '+j.ip+' · '+j.cols+' cols';
   $('slp').textContent='schedule: '+(j.sleepinfo||'off');
+  btnDraw(j.btn);
   $('tmr').textContent='timer: '+j.timer;
   $('alertnow').textContent = j.alert!=='off' ? ('Alert: '+j.alert+' left')
     : (j.flash>0 ? ('Flashing every '+j.flash+'ms') : 'Idle');

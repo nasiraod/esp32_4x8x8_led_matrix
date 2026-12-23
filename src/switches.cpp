@@ -9,6 +9,7 @@ void   tick() {}
 String command(const String &) {
   return "ERR this build has no switches (ENABLE_SWITCHES is 0)";
 }
+String json() { return "null"; }
 }  // namespace Switches
 
 #else  // ENABLE_SWITCHES
@@ -255,6 +256,31 @@ String command(const String &restIn) {
   }
 
   return "ERR btn [status|role <switch> <role>|slot <1-4> press|long <command>|none|reset]";
+}
+
+// Slot text is free-form, so quote and backslash must be escaped; control
+// characters cannot occur (the parser trims lines) but are dropped to be safe.
+static void jsonStr(String &o, const String &s) {
+  o += '"';
+  for (size_t i = 0; i < s.length(); i++) {
+    const char c = s[i];
+    if (c == '"' || c == '\\') { o += '\\'; o += c; }
+    else if ((uint8_t)c >= 0x20) o += c;
+  }
+  o += '"';
+}
+
+String json() {
+  String o = "{\"sw\":[";
+  for (uint8_t i = 0; i < NSW; i++) { if (i) o += ','; jsonStr(o, SYMBOL[i]); }
+  o += "],\"role\":[";
+  for (uint8_t i = 0; i < NSW; i++) { if (i) o += ','; jsonStr(o, ROLE_NAME[g_role[i]]); }
+  o += "],\"press\":[";
+  for (uint8_t s = 0; s < 4; s++) { if (s) o += ','; jsonStr(o, g_press[s]); }
+  o += "],\"long\":[";
+  for (uint8_t s = 0; s < 4; s++) { if (s) o += ','; jsonStr(o, g_long[s]); }
+  o += "]}";
+  return o;
 }
 
 }  // namespace Switches

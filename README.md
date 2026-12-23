@@ -222,6 +222,8 @@ click, long = long press), **slot1-4** (press and long press each run a stored
 command, chainable with `;`), or **off**. Set them with `btn`, for example
 `btn role wheel mode` or `btn slot 1 press bright up`; they persist. Slot commands run
 with network permissions, so `reboot` and `wifi ...` cannot be put on a switch.
+The web page has a **Buttons** card (shown only on a build with switches) with a role
+menu per switch and press / long-press fields for the four slots; it just sends `btn`.
 Placeholder layout: wheel = mode, mountains = enter, sun = brightness up/down,
 tree = clock / screen toggle, sailboat = stopwatch, waves = timer.
 

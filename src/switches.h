@@ -30,4 +30,10 @@ void tick();
 // The `btn` command (everything after the verb). One reply line.
 String command(const String &rest);
 
+// The switch setup as a JSON object for /api/status, or "null" in a build with no
+// switches (the page then hides its Buttons card):
+//   {"sw":["sun",...],"role":["slot1",...],"press":["bright up",...],"long":[...]}
+// `sw` and `role` are per switch (SW1..SW6); `press` and `long` are per slot 1-4.
+String json();
+
 }  // namespace Switches

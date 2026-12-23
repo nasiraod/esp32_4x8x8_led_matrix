@@ -8,6 +8,7 @@
 #include <Update.h>
 #include "otamgr.h"
 #include "sleepsched.h"
+#include "switches.h"
 #include "blesrv.h"
 #include "buildinfo.h"
 #include <WiFi.h>
@@ -230,6 +231,7 @@ static void handleApiStatus() {
   j += String((unsigned long)(nowT >= 100000 ? nowT : 0));
   j += ",\"uptime_s\":";
   j += String((unsigned long)(millis() / 1000UL));
+  j += ",\"btn\":";  j += Switches::json();    // null when this build has no switches
   j += "}";
   server.send(200, "application/json", j);
 }
