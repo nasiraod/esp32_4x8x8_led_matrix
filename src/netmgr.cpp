@@ -384,10 +384,21 @@ static void startPortal() {
   // left until later never gets to run and the list stays empty. This one call
   // blocks for about 2 s, once, on entering the portal; the loop task watchdog
   // is 10 s. If it fails the periodic scan in portalHunt() still tries.
+  //
+  // First let go of any network we are still associated with. `wifi clear` and
+  // `wifi portal` arrive here while connected: without this the radio stays on the
+  // router (the scan then takes ~8 s, nearly the whole watchdog, and tick() sees
+  // WL_CONNECTED and drops the portal straight back to "connected").
+  if (WiFi.status() == WL_CONNECTED) {
+    WiFi.disconnect(false, false);
+    for (int i = 0; i < 50 && WiFi.status() == WL_CONNECTED; i++) delay(10);
+  }
   if (g_scanCount == 0) {
+    const uint32_t t0 = millis();
     WiFi.mode(WIFI_STA);
     cacheScan(WiFi.scanNetworks(false, false));
     WiFi.scanDelete();
+    Serial.printf("[net] pre-portal scan took %lu ms\n", (unsigned long)(millis() - t0));
   }
 
   // AP_STA, not AP: the config page is served while the saved network is still
