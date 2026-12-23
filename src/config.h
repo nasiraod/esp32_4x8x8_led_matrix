@@ -54,6 +54,18 @@
 #define ENC_PIN_SW      25
 
 // ---------------------------------------------------------------------------
+// Board 2 switch diagnostics (src/buttons.cpp): `diag buttons` identifies which
+// GPIO each of the six symbol switches is on, and `diag buttons bounce` measures
+// contact bounce. They were used once, to produce the table in AGENTS.md, and are
+// compiled OUT by default: set to 1 (or pass -DENABLE_BUTTON_DIAG=1 in a build
+// env) to put them back. Off, `diag buttons` just says so and no code or
+// interrupts are built in.
+// ---------------------------------------------------------------------------
+#ifndef ENABLE_BUTTON_DIAG
+#define ENABLE_BUTTON_DIAG 0
+#endif
+
+// ---------------------------------------------------------------------------
 // Networking
 // ---------------------------------------------------------------------------
 #define TCP_PORT                23

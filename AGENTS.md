@@ -204,7 +204,10 @@ IO34/35 are input-only and have no internal pull-up (the board's external ones d
 the job). IO19 is VSPI's default MISO; reading it worked while the display's SPI was
 running, but it was read with `gpio_get_level()`, never `pinMode()`, which would
 detach it from the SPI peripheral. What the buttons should *do* is not decided, and
-only the identification test exists (`src/buttons.cpp`): `diag buttons [start|stop]`
+only two diagnostics exist (`src/buttons.cpp`, which has a long comment at the top
+explaining them). **They are compiled out by default**: set `ENABLE_BUTTON_DIAG` to
+1 in `config.h` (or `-DENABLE_BUTTON_DIAG=1` in an env) to use them; off, `diag
+buttons` just says so. When on: `diag buttons [start|stop]`
 shows each symbol on the panel in turn (not visible if no panel is attached) and
 reports which pin moved; plain `diag buttons` reports progress and the map.
 

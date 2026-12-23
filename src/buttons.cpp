@@ -1,5 +1,57 @@
+// ===========================================================================
+// Board 2 switch diagnostics.
+//
+// WHAT THIS IS
+//   Board 2 has six front-panel switches (symbols: sun, tree, bicycle wheel,
+//   mountains, sailboat, waves) on GPIO 16, 17, 19, 27, 34, 35. Which symbol was on
+//   which pin was not known from the schematic, so two diagnostic tools live here.
+//   Both were run once in December 2026 and their results are recorded in
+//   AGENTS.md section 3 ("The six switches" and "Bounce, measured").
+//
+//   `diag buttons start`   Identification. Shows a symbol name on the LED matrix
+//                          (and prints it on serial), waits for a press, reports
+//                          which GPIO went low, then asks for the next symbol.
+//                          `diag buttons` reports progress and the map so far;
+//                          `diag buttons stop` abandons it.
+//   `diag buttons bounce`  Bounce measurement. Every edge on the six lines is
+//                          timestamped in a GPIO interrupt with the CPU cycle
+//                          counter; bursts of edges are grouped per press/release
+//                          and summarised (edge counts, duration). `bounce stop`
+//                          ends it and returns the final report.
+//
+// WHY IT IS SWITCHED OFF
+//   It is test scaffolding, not a feature: there are no button actions yet, and it
+//   adds a GPIO interrupt service and ~250 lines to every build, including the wall
+//   panel whose switch pins are not wired. Set ENABLE_BUTTON_DIAG to 1 in config.h
+//   (or -DENABLE_BUTTON_DIAG=1 in an env's build_flags) to compile it back in, e.g.
+//   to check a new board revision's wiring. The real button handling is meant to
+//   replace this file's contents later; reuse readMask()/the pin table then.
+//
+// THINGS THAT WOULD BITE YOU
+//   * IO19 is the default SPI MISO. Pins are read with gpio_get_level() and
+//     configured with gpio_set_direction(); never pinMode()/attachInterrupt()
+//     them, which go through the peripheral manager and could detach IO19 from the
+//     display's SPI bus.
+//   * IO34/IO35 are input-only with no internal pull-up; the board's external 10k
+//     pull-ups provide idle-high. Pressed = low.
+//   * The interrupt handler must be IRAM_ATTR and must not read const tables
+//     (flash is unavailable during NVS/OTA writes); the pin number is passed as
+//     its argument for that reason.
+// ===========================================================================
 #include "buttons.h"
 #include "config.h"
+
+#if !ENABLE_BUTTON_DIAG
+
+namespace Buttons {
+void tick() {}
+String diag(const String &) {
+  return "ERR diag buttons is compiled out (set ENABLE_BUTTON_DIAG 1 in config.h)";
+}
+}  // namespace Buttons
+
+#else  // ENABLE_BUTTON_DIAG
+
 #include "display_mgr.h"
 #include <driver/gpio.h>
 #include <hal/gpio_ll.h>
@@ -319,3 +371,5 @@ String diag(const String &arg) {
 }
 
 }  // namespace Buttons
+
+#endif  // ENABLE_BUTTON_DIAG
