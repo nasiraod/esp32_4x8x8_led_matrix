@@ -183,10 +183,31 @@ so a new board names itself and OTA to it uses `--upload-port ledpanel-<mac>.loc
 (`wifi status` over serial or HTTP shows it). Making these runtime settings (NVS) is the way
 to get one binary; it has not been done.
 
-Pins on board 2: panel DIN 23, CLK 18, CS 5 (same as the wall panel); buttons
-SW1-4 on IO16, IO17, IO19, IO27; I2C SDA IO21, SCL IO22; the encoder pins 32/33/25
-are not connected. **Button and I2C support does not exist yet.** IO19 is VSPI's
-MISO, so start SPI with `SPI.begin(18, -1, 23, -1)` before using it as an input.
+Pins on board 2: panel DIN 23, CLK 18, CS 5 (same as the wall panel); I2C SDA
+IO21, SCL IO22; the encoder pins 32/33/25 are not connected. **I2C support does
+not exist yet.**
+
+**The six switches** (10k pull-up to 3V3 and 0.1 uF to GND each, so idle = high,
+pressed = low). The panel prints a symbol on each; the mapping was **measured** with
+`diag buttons start` in December 2026, one press at a time:
+
+| Symbol | Switch | GPIO |
+|---|---|---|
+| Sun | SW1 | 16 |
+| Tree | SW2 | 17 |
+| Bicycle wheel | SW3 | 19 |
+| Mountains | SW4 | 27 |
+| Sailboat | SW5 | 34 |
+| Waves | SW6 | 35 |
+
+IO34/35 are input-only and have no internal pull-up (the board's external ones do
+the job). IO19 is VSPI's default MISO; reading it worked while the display's SPI was
+running, but it was read with `gpio_get_level()`, never `pinMode()`, which would
+detach it from the SPI peripheral. What the buttons should *do* is not decided, and
+only the identification test exists (`src/buttons.cpp`): `diag buttons [start|stop]`
+shows each symbol on the panel in turn (not visible if no panel is attached) and
+reports which pin moved; plain `diag buttons` reports progress and the map. Debounce
+behaviour has not been characterised.
 A bring-up fault worth knowing: DIN once read 0 V even when driven high, a solder
 bridge between module pins 37 (IO23) and 38 (GND). A probe sketch that drives the
 three lines and reads each pad back finds this in seconds.
