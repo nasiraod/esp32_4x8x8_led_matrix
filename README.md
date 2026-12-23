@@ -343,7 +343,7 @@ Three ways, all landing in `otamgr.cpp`:
 
 ```bash
 pio run -e esp32ota -t upload    # or: pio run -t ota
-curl -u admin:<OTA_PASSWORD> -F "firmware=@.pio/build/esp32dev/firmware.bin"      http://ledpanel.local/update
+curl -u admin:<OTA_PASSWORD> -F "firmware=@.pio/build/esp32dev/firmware.bin"      http://ledpanel-<mac>.local/update
 ```
 
 or the **Firmware** card in the web UI — pick `firmware.bin` from your phone.
