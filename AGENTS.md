@@ -206,8 +206,18 @@ running, but it was read with `gpio_get_level()`, never `pinMode()`, which would
 detach it from the SPI peripheral. What the buttons should *do* is not decided, and
 only the identification test exists (`src/buttons.cpp`): `diag buttons [start|stop]`
 shows each symbol on the panel in turn (not visible if no panel is attached) and
-reports which pin moved; plain `diag buttons` reports progress and the map. Debounce
-behaviour has not been characterised.
+reports which pin moved; plain `diag buttons` reports progress and the map.
+
+**Bounce, measured** (`diag buttons bounce`, then `bounce stop`; every edge is
+timestamped in a GPIO interrupt with the 240 MHz cycle counter; 5 firm presses per
+switch, one person, December 2026): idle for 20 s showed **no edges** on any line.
+**Presses are one clean edge** (the 10k + 0.1 uF filter smooths them). **Releases
+chatter**: up to 11-42 edges per release, but all within **0.6 ms** (worst case
+592 us on SW4). The release edge is the slow RC rise (about 1 ms time constant)
+crossing the input threshold, so this is probably threshold chatter more than contact
+bounce. Either way, **a debounce of 10-20 ms has more than 15x margin**; the
+identification test uses 25 ms and behaved. Not measured: very light taps, worn
+switches, or the long-term spread, so keep the debounce generous rather than tight.
 A bring-up fault worth knowing: DIN once read 0 V even when driven high, a solder
 bridge between module pins 37 (IO23) and 38 (GND). A probe sketch that drives the
 three lines and reads each pad back finds this in seconds.
