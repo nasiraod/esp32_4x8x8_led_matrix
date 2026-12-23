@@ -183,7 +183,9 @@ static void closeBurst(uint8_t sw) {
   Stat &st = g_stat[sw];
   const uint8_t  n    = b.edges;
   const uint8_t  nst  = n < MAX_BURST_EDGES ? n : MAX_BURST_EDGES;
-  const uint32_t span = nst > 1 ? (b.t[nst - 1] - b.t[0]) / CYC_PER_US : 0;
+  // First edge to LAST edge, however many there were (only the first 16 stamps are
+  // kept for the gap list, but lastC is updated on every edge).
+  const uint32_t span = n > 1 ? (b.lastC - b.t[0]) / CYC_PER_US : 0;
   const bool press = (b.lastLevel == 0);
   String gaps;
   for (uint8_t i = 1; i < nst && i <= 8; i++) {
