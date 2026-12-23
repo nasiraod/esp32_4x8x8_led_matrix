@@ -181,7 +181,7 @@ wifi status|set <ssid> [pass]|clear|portal
 ble [on|off]                    report, or start/stop advertising
 knob [cw|ccw|click|long|steps|reverse]
 btn [role <switch> <role>|slot <1-4> press|long <cmd>|reset]   board 2's six switches
-bright up|down                  one step brighter / dimmer (what a switch can send)
+bright up|down                  one step brighter (wraps 15 to 0) / dimmer (stops at 0)
 icons                           list the icon names
 build                           firmware timestamp + git revision
 status                          the shared spec's one line (see docs/REMOTE-CONTROL.md)

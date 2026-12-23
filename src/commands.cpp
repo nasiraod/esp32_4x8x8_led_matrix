@@ -478,10 +478,12 @@ String handle(const String &raw, Source src) {
     // word) as 0 - a valid level - so asking the brightness blanked the panel.
     if (rest.isEmpty()) return String("bright ") + Display::intensity();
     // Relative steps, for the front-panel switches (a switch cannot say "9").
+    // `up` wraps from 15 to 0 so one button cycles min..max..min; `down` stops at 0.
     String dir = rest; dir.toLowerCase();
     if (dir == "up" || dir == "down") {
-      const int nv = (int)Display::intensity() + (dir == "up" ? 1 : -1);
-      Display::setIntensity((uint8_t)(nv < 0 ? 0 : (nv > 15 ? 15 : nv)));
+      const int cur = (int)Display::intensity();
+      const int nv = (dir == "up") ? (cur >= 15 ? 0 : cur + 1) : (cur <= 0 ? 0 : cur - 1);
+      Display::setIntensity((uint8_t)nv);
       return String("OK bright ") + Display::intensity();
     }
     if (!isPlainInt(rest)) return "ERR bright 0-15|up|down";
