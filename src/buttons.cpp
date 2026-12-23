@@ -2,6 +2,9 @@
 #include "config.h"
 #include "display_mgr.h"
 #include <driver/gpio.h>
+#include <hal/gpio_ll.h>
+#include <soc/gpio_struct.h>
+#include <esp_cpu.h>
 
 // From the board 2 schematic. Order = SW1..SW6.
 //   IO34 / IO35 are input-only with no internal pull-up: they rely on the board's
@@ -96,9 +99,149 @@ static void begin() {
   prompt();
 }
 
+// ---------------------------------------------------------------------------
+// Bounce measurement. Every edge is timestamped in a GPIO interrupt with the CPU
+// cycle counter (240 MHz, so sub-microsecond), because the main loop only runs
+// ~500 times a second and would miss anything shorter than 2 ms.
+//
+// ISR rules (see AGENTS.md): IRAM_ATTR, no flash-resident const tables (the pin
+// number arrives as the handler argument), no library calls. The interrupt is
+// attached with the IDF gpio_* API, not attachInterrupt(): that path goes through
+// the peripheral manager, which could detach IO19 from the display's SPI bus.
+// ---------------------------------------------------------------------------
+#define CYC_PER_US 240UL                       // CPU is fixed at 240 MHz
+#define BURST_QUIET_US 50000UL                 // this long with no edge ends a burst
+#define MAX_BURST_EDGES 16
+
+struct Ev { uint32_t c; uint8_t sw; uint8_t level; };
+static Ev               g_ev[256];             // DRAM, written only by the ISR
+static volatile uint8_t g_evHead = 0;          // ISR advances
+static volatile uint8_t g_evTail = 0;          // tick() advances
+static volatile uint32_t g_evDropped = 0;
+
+struct Burst {
+  bool     open = false;
+  uint8_t  edges = 0;
+  uint8_t  lastLevel = 1;
+  uint32_t t[MAX_BURST_EDGES];                 // cycle stamps of the first edges
+  uint32_t lastC = 0;
+};
+struct Stat {
+  uint16_t pressN = 0, relN = 0, glitchN = 0;
+  uint8_t  pressEdgesMax = 0, relEdgesMax = 0;
+  uint32_t pressSpanMaxUs = 0, relSpanMaxUs = 0;
+};
+static Burst   g_burst[NSW];
+static Stat    g_stat[NSW];
+static uint8_t g_stable[NSW];                  // last settled level per switch
+static bool    g_bounceOn = false;
+
+// arg = (switch index << 8) | GPIO number, so the ISR needs no table lookup.
+static void IRAM_ATTR edgeIsr(void *arg) {
+  const uint32_t a   = (uint32_t)(uintptr_t)arg;
+  const uint8_t  sw  = (uint8_t)(a >> 8);
+  const int      pin = (int)(a & 0xFF);
+  const uint8_t head = g_evHead;
+  const uint8_t next = head + 1;               // uint8_t wraps at 256 = ring size
+  if (next == g_evTail) { g_evDropped = g_evDropped + 1; return; }
+  g_ev[head].c = esp_cpu_get_cycle_count();
+  g_ev[head].sw = sw;
+  g_ev[head].level = (uint8_t)gpio_ll_get_level(&GPIO, pin);
+  g_evHead = next;
+}
+
+static void bounceStart() {
+  for (uint8_t i = 0; i < NSW; i++) { g_burst[i] = Burst(); g_stat[i] = Stat(); }
+  g_evDropped = 0;
+  const uint8_t m = readMask();
+  for (uint8_t i = 0; i < NSW; i++) g_stable[i] = (m >> i) & 1;
+  g_evTail = g_evHead;
+  gpio_install_isr_service(0);                 // already installed by the core: harmless
+  for (uint8_t i = 0; i < NSW; i++) {
+    gpio_set_direction((gpio_num_t)SW_PIN[i], GPIO_MODE_INPUT);
+    gpio_set_intr_type((gpio_num_t)SW_PIN[i], GPIO_INTR_ANYEDGE);
+    gpio_isr_handler_add((gpio_num_t)SW_PIN[i], edgeIsr,
+                         (void *)(uintptr_t)(((uint32_t)i << 8) | SW_PIN[i]));
+    gpio_intr_enable((gpio_num_t)SW_PIN[i]);
+  }
+  g_bounceOn = true;
+  Serial.printf("[btn] bounce: counting edges on SW1..SW6, idle %s\n", maskStr(m).c_str());
+}
+
+static void bounceStop() {
+  for (uint8_t i = 0; i < NSW; i++) {
+    gpio_intr_disable((gpio_num_t)SW_PIN[i]);
+    gpio_isr_handler_remove((gpio_num_t)SW_PIN[i]);
+    gpio_set_intr_type((gpio_num_t)SW_PIN[i], GPIO_INTR_DISABLE);
+  }
+  g_bounceOn = false;
+}
+
+static void closeBurst(uint8_t sw) {
+  Burst &b = g_burst[sw];
+  b.open = false;
+  Stat &st = g_stat[sw];
+  const uint8_t  n    = b.edges;
+  const uint8_t  nst  = n < MAX_BURST_EDGES ? n : MAX_BURST_EDGES;
+  const uint32_t span = nst > 1 ? (b.t[nst - 1] - b.t[0]) / CYC_PER_US : 0;
+  const bool press = (b.lastLevel == 0);
+  String gaps;
+  for (uint8_t i = 1; i < nst && i <= 8; i++) {
+    gaps += ' ';
+    gaps += String((b.t[i] - b.t[i - 1]) / CYC_PER_US);
+  }
+  if (b.lastLevel == g_stable[sw]) {           // ended where it began: noise, not a press
+    st.glitchN++;
+    Serial.printf("[btn] %s GLITCH: %u edges, back to the same level, span %lu us, gaps(us):%s\n",
+                  SW_NAME[sw], (unsigned)n, (unsigned long)span, gaps.c_str());
+    return;
+  }
+  g_stable[sw] = b.lastLevel;
+  if (press) {
+    st.pressN++;
+    if (n > st.pressEdgesMax) st.pressEdgesMax = n;
+    if (span > st.pressSpanMaxUs) st.pressSpanMaxUs = span;
+  } else {
+    st.relN++;
+    if (n > st.relEdgesMax) st.relEdgesMax = n;
+    if (span > st.relSpanMaxUs) st.relSpanMaxUs = span;
+  }
+  Serial.printf("[btn] %s %s: %u edge(s), span %lu us, gaps(us):%s\n", SW_NAME[sw],
+                press ? "press  " : "release", (unsigned)n, (unsigned long)span, gaps.c_str());
+}
+
+static void bounceTick() {
+  while (g_evTail != g_evHead) {
+    const Ev e = g_ev[g_evTail];
+    g_evTail = g_evTail + 1;
+    Burst &b = g_burst[e.sw];
+    if (!b.open) { b.open = true; b.edges = 0; }
+    if (b.edges < MAX_BURST_EDGES) b.t[b.edges] = e.c;
+    if (b.edges < 255) b.edges++;
+    b.lastLevel = e.level;
+    b.lastC = e.c;
+  }
+  const uint32_t nowC = esp_cpu_get_cycle_count();
+  for (uint8_t i = 0; i < NSW; i++)
+    if (g_burst[i].open && (nowC - g_burst[i].lastC) > BURST_QUIET_US * CYC_PER_US)
+      closeBurst(i);
+}
+
+static String bounceReport() {
+  String s = String("bounce run=") + (g_bounceOn ? 1 : 0) + " dropped=" + String((unsigned long)g_evDropped);
+  for (uint8_t i = 0; i < NSW; i++) {
+    const Stat &t = g_stat[i];
+    s += String(" | ") + SW_NAME[i] + " press n=" + t.pressN + " maxEdges=" + t.pressEdgesMax +
+         " maxSpan=" + t.pressSpanMaxUs + "us; release n=" + t.relN + " maxEdges=" + t.relEdgesMax +
+         " maxSpan=" + t.relSpanMaxUs + "us; glitches=" + t.glitchN;
+  }
+  return s;
+}
+
 namespace Buttons {
 
 void tick() {
+  if (g_bounceOn) bounceTick();
   if (!g_run) return;
   const uint32_t now = millis();
   const uint8_t  m   = readMask();
@@ -138,8 +281,20 @@ void tick() {
 }
 
 String diag(const String &arg) {
+  // Bounce measurement: `bounce` starts it (and reports), `bounce stop` ends it.
+  if (arg == "bounce") {
+    if (g_run) return "ERR stop the identification test first (diag buttons stop)";
+    if (!g_bounceOn) bounceStart();
+    return bounceReport();
+  }
+  if (arg == "bounce stop") {
+    const String r = bounceReport();
+    if (g_bounceOn) bounceStop();
+    return r;
+  }
   if (arg == "start") {
     if (g_run) return "ERR buttons test already running";
+    if (g_bounceOn) return "ERR stop bounce measurement first (diag buttons bounce stop)";
     begin();
     return "OK buttons test started: press the symbol shown on the panel";
   }
@@ -148,7 +303,7 @@ String diag(const String &arg) {
     finish("stopped");
     return "OK buttons test stopped";
   }
-  if (!arg.isEmpty() && arg != "status") return "ERR diag buttons [status|start|stop]";
+  if (!arg.isEmpty() && arg != "status") return "ERR diag buttons [status|start|stop|bounce|bounce stop]";
 
   String s = g_run ? "buttons run=1" : "buttons run=0";
   if (g_run) {
