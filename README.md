@@ -121,9 +121,10 @@ Three boards have run this firmware. The first two use the same build:
 | spare dev board | ESP32-D0WD-V3 rev 3 | CP2102 (was COM3) | automatic | `esp32dev` |
 | board 2 (custom PCB) | ESP32-D0WDQ6 **rev 0** | FT232R (COM7) | **manual** | `board2` / `board2ota` |
 
-**Board 2 needs its own build**: its modules need `DR1CR0RR1_HW`, and it is named
-from its MAC address, `http://ledpanel-81dc08.local`. Never OTA one board's image
-to the other. See AGENTS.md section 3.
+**Board 2 needs its own build**: its modules need `DR1CR0RR1_HW`. Never OTA one
+board's image to the other. See AGENTS.md section 3. Every board names itself
+from its MAC address: board 2 is `ledpanel-81dc08.local`, the wall panel
+`ledpanel-819b44.local`.
 
 **The panel's board has no auto-reset circuit.** Before a USB upload: hold
 **BOOT** (IO0), tap **EN**, release **BOOT**; upload; then press **EN** to run.
@@ -139,7 +140,7 @@ Four network and cable surfaces share one parser (`commands.cpp`), so a command
 behaves the same on all of them — except that a few destructive ones work only
 over the cable. The rotary knob is a fifth way in.
 
-- **Web** — `http://ledpanel.local` or the device IP. Mobile-friendly page with
+- **Web** — `http://ledpanel-<mac>.local` (last 3 bytes of the board's MAC, e.g. `ledpanel-819b44`; `wifi status` shows it) or the device IP. Mobile-friendly page with
   live status polling; every button posts a plain command to `/api/cmd`.
 - **TCP** — port **23**: `telnet <ip>` or `nc <ip> 23`. One client at a time (a new
   connection replaces the old one), closed after 5 minutes idle. Telnet IAC

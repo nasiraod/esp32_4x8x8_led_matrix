@@ -521,9 +521,9 @@ String ssid()   { return g_ssid; }
 String apSsid() { return g_apSsid; }
 
 const char *hostname() {
-#ifdef UNIQUE_HOSTNAME
-  // Last three bytes of the factory WiFi MAC, so two panels on one network
-  // never fight over a name. Read from eFuse: valid before WiFi starts.
+  // Always ledpanel-<last three bytes of the factory WiFi MAC>, so any board
+  // this image is put on names itself and two panels on one network never fight
+  // over a name. Read from eFuse: valid before WiFi starts.
   static char h[24];
   if (!h[0]) {
     uint8_t m[6];
@@ -531,9 +531,6 @@ const char *hostname() {
     snprintf(h, sizeof h, "%s-%02x%02x%02x", OTA_HOSTNAME, m[3], m[4], m[5]);
   }
   return h;
-#else
-  return OTA_HOSTNAME;
-#endif
 }
 
 void setCreds(const String &s, const String &p) {

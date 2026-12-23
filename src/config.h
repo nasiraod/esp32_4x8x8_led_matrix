@@ -21,8 +21,6 @@
 //   MAX_DEVICES      number of 8x8 modules in the chain
 //   DEFAULT_HW_INDEX index into HW_TYPES[] in display_mgr.cpp: how the module
 //                    PCBs wire digits/segments (0 = DR0CR0RR0, 5 = DR1CR0RR1)
-//   UNIQUE_HOSTNAME  define to name the device ledpanel-<last 3 MAC bytes>
-//                    instead of plain "ledpanel" (mDNS and ArduinoOTA)
 #ifndef MAX_DEVICES
 #define MAX_DEVICES     5    // 5th 8x8 module added 2026-09-30
 #endif
@@ -94,7 +92,7 @@
 // Over-the-air updates. Used for BOTH the ArduinoOTA push (pio run -t ota) and
 // HTTP basic auth on the web /update form - keep them in step, and change this
 // from the default before putting the panel on a network you do not control.
-#define OTA_HOSTNAME            "ledpanel"   // base name; see Net::hostname()
+#define OTA_HOSTNAME            "ledpanel"   // prefix of the hostname: ledpanel-<mac>, see Net::hostname()
 #define OTA_PASSWORD            "ledpanel-ota"
 
 // How long a freshly-flashed image must run before it is trusted. Until then a

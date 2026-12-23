@@ -29,8 +29,10 @@ cross-check with the live `help` and `info` commands first.
 | **Serial (USB)** | 115200 8N1 | one command per line, `\n` or `\r` terminated | same framing as TCP |
 | **BLE** | device name `LEDPanel`, Nordic UART Service | write to RX, subscribe to TX for the reply | see §1.1 |
 
-Use `http://ledpanel.local` instead of a raw IP once the panel has joined your
-WiFi — it registers that mDNS name on connect. The IP is also shown on the
+Use `http://ledpanel-<mac>.local` instead of a raw IP once the panel has joined your
+WiFi — it registers that mDNS name on connect. `<mac>` is the last three bytes of
+the board's WiFi MAC in lower-case hex (for example `ledpanel-819b44`), so every
+board names itself; `wifi status` over any channel ends with `host=<name>`. The IP is also shown on the
 panel itself when it first associates, and in `status` / `/api/status`.
 
 If the device cannot join any saved WiFi network, it falls back to a SoftAP
@@ -380,7 +382,7 @@ Two paths, both requiring the OTA password (`ledpanel-ota` by default, set in
 firmware at build time — treat as a secret, not a public default):
 
 - **ArduinoOTA** (network push, typically via `pio run -e esp32ota -t upload`
-  or raw `espota.py`): hostname `ledpanel.local`, port `3232`, same password.
+  or raw `espota.py`): hostname `ledpanel-<mac>.local` (see above), port `3232`, same password.
 - **HTTP upload**: `POST /update` with HTTP Basic Auth (`admin` / the OTA
   password) and the `.bin` as multipart field `firmware`. Reply is `200` +
   `"OK - rebooting into the new firmware"` on success, `500` + an error

@@ -35,7 +35,7 @@ MAX7219 8×8 modules). Arduino framework, built with PlatformIO. It shows text,
 timed alerts, flashing messages, a clock, a stopwatch and a countdown timer, and
 is controlled by:
 
-- a mobile web page (`http://ledpanel.local/`),
+- a mobile web page (`http://ledpanel-<mac>.local/`; the wall panel is `ledpanel-819b44`),
 - `GET /api/cmd?c=...` (the same page uses it),
 - TCP port 23,
 - Bluetooth LE (Nordic UART Service),
@@ -173,12 +173,14 @@ which is why it has its own envs (`board2`, `board2ota`):
 |---|---|---|
 | `MAX_DEVICES` | 5 | 5 |
 | `DEFAULT_HW_INDEX` | 0 = `DR0CR0RR0_HW` | 5 = `DR1CR0RR1_HW` (tiles come out rotated 90 degrees otherwise) |
-| `UNIQUE_HOSTNAME` | no: `ledpanel.local` | yes: `ledpanel-81dc08.local` (last 3 MAC bytes) |
+| hostname | `ledpanel-819b44.local` | `ledpanel-81dc08.local` |
 
 **An image built for one must not be OTA'd to the other**: the wrong
-`DEFAULT_HW_INDEX` gives rotated tiles, and the hostname changes (so a later OTA
-cannot find it). Always upload with the env that matches the target. The defaults
-in `config.h` are the wall panel's. Making these runtime settings (NVS) is the way
+`DEFAULT_HW_INDEX` gives rotated tiles. Always upload with the env that matches the target. The defaults
+in `config.h` are the wall panel's. The hostname is **not** a per-board setting:
+every build derives `ledpanel-<last 3 MAC bytes>` from eFuse (`Net::hostname()`),
+so a new board names itself and OTA to it uses `--upload-port ledpanel-<mac>.local`
+(`wifi status` over serial or HTTP shows it). Making these runtime settings (NVS) is the way
 to get one binary; it has not been done.
 
 Pins on board 2: panel DIN 23, CLK 18, CS 5 (same as the wall panel); buttons
@@ -215,7 +217,7 @@ Partitions: `min_spiffs.csv` (two 1.875 MB app slots, for OTA). Firmware is abou
 | env | use |
 |---|---|
 | `esp32dev` | default; builds, and serial-uploads to the spare dev board |
-| `esp32ota` | **normal deploy**: espota to `ledpanel.local` |
+| `esp32ota` | **normal deploy**: espota to `ledpanel-819b44.local` (the wall panel) |
 | `esp32old` | serial upload to the panel's board (no auto-reset) |
 | `board2` | serial upload to board 2 (COM7), 5 modules, `DR1CR0RR1`, unique hostname |
 | `board2ota` | **normal deploy for board 2**: espota to `ledpanel-81dc08.local` |
@@ -254,7 +256,7 @@ compare the running build id with the one just built**:
 
 ```powershell
 $pio = "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe"
-function Ask($c) { try { (Invoke-WebRequest -UseBasicParsing -TimeoutSec 8 ("http://ledpanel.local/api/cmd?c=" + [uri]::EscapeDataString($c))).Content.Trim() } catch { "unreachable" } }
+function Ask($c) { try { (Invoke-WebRequest -UseBasicParsing -TimeoutSec 8 ("http://ledpanel-819b44.local/api/cmd?c=" + [uri]::EscapeDataString($c))).Content.Trim() } catch { "unreachable" } }
 for ($try = 1; $try -le 3; $try++) {
   & $pio run -e esp32ota -t upload
   $want = (Select-String -Path src\build_id.h -Pattern '"([^"]+)"').Matches[0].Groups[1].Value
@@ -382,8 +384,7 @@ software dimming, orientation, and persisting all of those.
 
 ### `netmgr.cpp` / `.h`
 States `connecting` → `connected`, or `portal`. Captive portal, scan cache, web
-routes, JSON, mDNS (`Net::hostname()`: `ledpanel`, or `ledpanel-<mac>` with
-`UNIQUE_HOSTNAME`), NTP, timezone, credentials.
+routes, JSON, mDNS (`Net::hostname()`: always `ledpanel-<mac>`), NTP, timezone, credentials.
 
 ### `tcpsrv.cpp`
 One client, newcomer replaces it, 5-minute idle close, telnet IAC stripped and
