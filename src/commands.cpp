@@ -565,7 +565,7 @@ String handle(const String &raw, Source src) {
     if (sub.isEmpty() || sub == "status")
       return String("wifi=") + Net::stateName() + " ip=" + Net::ip() +
              " ssid=" + (Net::ssid().isEmpty() ? String("(none)") : Net::ssid()) +
-             " ap=" + Net::apSsid();
+             " ap=" + Net::apSsid() + " host=" + Net::hostname();
     if (sub == "set") {
       String ss, pw;
       splitRaw(args, ss, pw);       // SSIDs are case-sensitive - never lowercase

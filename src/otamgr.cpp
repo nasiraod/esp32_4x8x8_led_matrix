@@ -1,6 +1,7 @@
 #include "otamgr.h"
 #include "config.h"
 #include "display_mgr.h"
+#include "netmgr.h"
 #include <WiFi.h>
 #include <ArduinoOTA.h>
 #include <Preferences.h>
@@ -226,7 +227,7 @@ void begin() {
 }
 
 static void startArduinoOTA() {
-  ArduinoOTA.setHostname(OTA_HOSTNAME);
+  ArduinoOTA.setHostname(Net::hostname());
   ArduinoOTA.setPassword(OTA_PASSWORD);
 
   ArduinoOTA.onStart([]() { uploadBegin(); });
@@ -237,7 +238,7 @@ static void startArduinoOTA() {
   ArduinoOTA.onError([](ota_error_t) { uploadEnd(false); });
 
   ArduinoOTA.begin();
-  Serial.printf("[ota] ArduinoOTA ready on %s.local:3232\n", OTA_HOSTNAME);
+  Serial.printf("[ota] ArduinoOTA ready on %s.local:3232\n", Net::hostname());
 }
 
 void tick() {

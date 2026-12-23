@@ -157,9 +157,37 @@ no pull-ups. (GPIO5 is already the panel's CS.)
 | Auto-reset | **no** | yes |
 | Quirks | ~24% of boots hang and are recovered by watchdog; BLE needs modem sleep off | none seen |
 
-One binary serves both. The only per-board difference is at runtime:
-`blesrv.cpp` calls `esp_bt_sleep_disable()` when `ESP.getChipRevision() < 1`.
-`diag chip` tells you which one you are talking to.
+The same source serves both, but see the next section for the one board that
+needs different build flags. The only runtime per-chip difference is in
+`blesrv.cpp`, which calls `esp_bt_sleep_disable()` when
+`ESP.getChipRevision() < 1`. `diag chip` tells you which one you are talking to.
+
+### Board 2: the custom PCB (December 2026)
+
+A third board, built for this project: ESP32-D0WDQ6 **rev 0** (like the wall
+panel's), FT232R on COM7, MAC `24:0a:c4:81:dc:08`, 5 modules. Its module PCBs are
+wired differently from the wall panel's, so it needs **different build flags**,
+which is why it has its own envs (`board2`, `board2ota`):
+
+| | wall panel (`esp32dev` / `esp32ota`) | board 2 (`board2` / `board2ota`) |
+|---|---|---|
+| `MAX_DEVICES` | 5 | 5 |
+| `DEFAULT_HW_INDEX` | 0 = `DR0CR0RR0_HW` | 5 = `DR1CR0RR1_HW` (tiles come out rotated 90 degrees otherwise) |
+| `UNIQUE_HOSTNAME` | no: `ledpanel.local` | yes: `ledpanel-81dc08.local` (last 3 MAC bytes) |
+
+**An image built for one must not be OTA'd to the other**: the wrong
+`DEFAULT_HW_INDEX` gives rotated tiles, and the hostname changes (so a later OTA
+cannot find it). Always upload with the env that matches the target. The defaults
+in `config.h` are the wall panel's. Making these runtime settings (NVS) is the way
+to get one binary; it has not been done.
+
+Pins on board 2: panel DIN 23, CLK 18, CS 5 (same as the wall panel); buttons
+SW1-4 on IO16, IO17, IO19, IO27; I2C SDA IO21, SCL IO22; the encoder pins 32/33/25
+are not connected. **Button and I2C support does not exist yet.** IO19 is VSPI's
+MISO, so start SPI with `SPI.begin(18, -1, 23, -1)` before using it as an input.
+A bring-up fault worth knowing: DIN once read 0 V even when driven high, a solder
+bridge between module pins 37 (IO23) and 38 (GND). A probe sketch that drives the
+three lines and reads each pad back finds this in seconds.
 
 Manual download mode for the panel's board: hold **BOOT**, tap **EN**, release
 **BOOT**; flash; tap **EN**. After a failed upload attempt it drops out of download
@@ -189,6 +217,8 @@ Partitions: `min_spiffs.csv` (two 1.875 MB app slots, for OTA). Firmware is abou
 | `esp32dev` | default; builds, and serial-uploads to the spare dev board |
 | `esp32ota` | **normal deploy**: espota to `ledpanel.local` |
 | `esp32old` | serial upload to the panel's board (no auto-reset) |
+| `board2` | serial upload to board 2 (COM7), 5 modules, `DR1CR0RR1`, unique hostname |
+| `board2ota` | **normal deploy for board 2**: espota to `ledpanel-81dc08.local` |
 
 ### On the owner's Windows PC
 
@@ -352,7 +382,8 @@ software dimming, orientation, and persisting all of those.
 
 ### `netmgr.cpp` / `.h`
 States `connecting` → `connected`, or `portal`. Captive portal, scan cache, web
-routes, JSON, mDNS (`ledpanel.local`), NTP, timezone, credentials.
+routes, JSON, mDNS (`Net::hostname()`: `ledpanel`, or `ledpanel-<mac>` with
+`UNIQUE_HOSTNAME`), NTP, timezone, credentials.
 
 ### `tcpsrv.cpp`
 One client, newcomer replaces it, 5-minute idle close, telnet IAC stripped and

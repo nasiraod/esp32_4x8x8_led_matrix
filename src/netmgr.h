@@ -19,6 +19,7 @@ bool        isConnected();
 String ip();            // STA address when connected, else AP address
 String ssid();          // saved SSID (may be empty)
 String apSsid();
+const char *hostname();   // mDNS / OTA name, without ".local"
 
 void setCreds(const String &ssid, const String &pass);   // saves + tries at once
 void clearCreds();

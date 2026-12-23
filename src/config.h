@@ -16,7 +16,19 @@
 // max7219-panel-config project notes for how that was worked out.
 // ---------------------------------------------------------------------------
 #define HARDWARE_TYPE   MD_MAX72XX::DR0CR0RR0_HW
+// Per-board settings. The defaults are the panel on the wall; another board
+// overrides them with build_flags in its platformio.ini env (see [env:board2]).
+//   MAX_DEVICES      number of 8x8 modules in the chain
+//   DEFAULT_HW_INDEX index into HW_TYPES[] in display_mgr.cpp: how the module
+//                    PCBs wire digits/segments (0 = DR0CR0RR0, 5 = DR1CR0RR1)
+//   UNIQUE_HOSTNAME  define to name the device ledpanel-<last 3 MAC bytes>
+//                    instead of plain "ledpanel" (mDNS and ArduinoOTA)
+#ifndef MAX_DEVICES
 #define MAX_DEVICES     5    // 5th 8x8 module added 2026-09-30
+#endif
+#ifndef DEFAULT_HW_INDEX
+#define DEFAULT_HW_INDEX 0   // DR0CR0RR0_HW - verified for the wall panel
+#endif
 #define CS_PIN          5
 #define PANEL_COLUMNS   (8 * MAX_DEVICES)
 
@@ -82,7 +94,7 @@
 // Over-the-air updates. Used for BOTH the ArduinoOTA push (pio run -t ota) and
 // HTTP basic auth on the web /update form - keep them in step, and change this
 // from the default before putting the panel on a network you do not control.
-#define OTA_HOSTNAME            "ledpanel"
+#define OTA_HOSTNAME            "ledpanel"   // base name; see Net::hostname()
 #define OTA_PASSWORD            "ledpanel-ota"
 
 // How long a freshly-flashed image must run before it is trusted. Until then a

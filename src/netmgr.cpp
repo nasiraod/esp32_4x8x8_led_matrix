@@ -4,6 +4,7 @@
 #include "commands.h"
 #include "webui.h"
 #include <ESPmDNS.h>
+#include <esp_mac.h>
 #include <Update.h>
 #include "otamgr.h"
 #include "sleepsched.h"
@@ -56,8 +57,10 @@ static void logHeap(const char *where) {
 // ---------------------------------------------------------------------------
 
 static String macSuffix() {
+  // From eFuse, not WiFi.macAddress(): that returns an untouched buffer
+  // (stack garbage) when called before the WiFi driver is up.
   uint8_t mac[6];
-  WiFi.macAddress(mac);
+  esp_read_mac(mac, ESP_MAC_WIFI_STA);
   char s[8];
   snprintf(s, sizeof(s), "%02X%02X", mac[4], mac[5]);
   return String(s);
@@ -324,8 +327,9 @@ static void onConnected() {
   setenv("TZ", g_tz.c_str(), 1);
   tzset();
 
-  // http://ledpanel.local - saves hunting for the IP on a phone.
-  if (MDNS.begin("ledpanel")) MDNS.addService("http", "tcp", 80);
+  // http://<hostname>.local - saves hunting for the IP on a phone.
+  if (MDNS.begin(hostname())) MDNS.addService("http", "tcp", 80);
+  Serial.printf("[net] mDNS http://%s.local\n", hostname());
 
   Display::setStatusMessage(WiFi.localIP().toString());
   logHeap("connected");
@@ -515,6 +519,22 @@ String ip() {
 }
 String ssid()   { return g_ssid; }
 String apSsid() { return g_apSsid; }
+
+const char *hostname() {
+#ifdef UNIQUE_HOSTNAME
+  // Last three bytes of the factory WiFi MAC, so two panels on one network
+  // never fight over a name. Read from eFuse: valid before WiFi starts.
+  static char h[24];
+  if (!h[0]) {
+    uint8_t m[6];
+    esp_read_mac(m, ESP_MAC_WIFI_STA);
+    snprintf(h, sizeof h, "%s-%02x%02x%02x", OTA_HOSTNAME, m[3], m[4], m[5]);
+  }
+  return h;
+#else
+  return OTA_HOSTNAME;
+#endif
+}
 
 void setCreds(const String &s, const String &p) {
   g_ssid = s;

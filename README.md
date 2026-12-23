@@ -113,12 +113,17 @@ pio run -t eraseall              # full chip erase (needs a re-upload after)
 **Updates normally go over the air** and need no cable, no buttons. Serial is for
 recovery, or for changing the partition table.
 
-Two boards have run this firmware, and one binary serves both:
+Three boards have run this firmware. The first two use the same build:
 
 | Board | Silicon | USB | Reset | `pio` environment |
 |---|---|---|---|---|
 | in the panel | ESP32-D0WDQ6 **rev 0** | FT232R (was COM5) | **manual** | `esp32old` |
 | spare dev board | ESP32-D0WD-V3 rev 3 | CP2102 (was COM3) | automatic | `esp32dev` |
+| board 2 (custom PCB) | ESP32-D0WDQ6 **rev 0** | FT232R (COM7) | **manual** | `board2` / `board2ota` |
+
+**Board 2 needs its own build**: its modules need `DR1CR0RR1_HW`, and it is named
+from its MAC address, `http://ledpanel-81dc08.local`. Never OTA one board's image
+to the other. See AGENTS.md section 3.
 
 **The panel's board has no auto-reset circuit.** Before a USB upload: hold
 **BOOT** (IO0), tap **EN**, release **BOOT**; upload; then press **EN** to run.
