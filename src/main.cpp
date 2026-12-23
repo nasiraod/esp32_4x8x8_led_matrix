@@ -12,6 +12,7 @@
 #include "blesrv.h"
 #include "encoder.h"
 #include "knobui.h"
+#include "buttons.h"
 
 #define LF "\n"
 
@@ -184,7 +185,7 @@ void loop() {
     }
   }
 
-  stage(8); Encoder::tick(); KnobUi::tick();
+  stage(8); Encoder::tick(); KnobUi::tick(); Buttons::tick();
 
   const uint32_t iterUs = micros() - iterStart;
   if (iterUs > worstUs) worstUs = iterUs;

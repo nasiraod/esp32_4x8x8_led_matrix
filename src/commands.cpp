@@ -9,6 +9,7 @@
 #include "blesrv.h"
 #include "encoder.h"
 #include "knobui.h"
+#include "buttons.h"
 #include "specparse.h"
 #include <time.h>
 
@@ -599,8 +600,11 @@ String handle(const String &raw, Source src) {
     String sub, arg; splitRaw(rest, sub, arg); sub.toLowerCase(); arg.toLowerCase();
     // `cpu` can hard-hang the chip and `crash` hangs it on purpose; neither belongs
     // on an unauthenticated surface. Only the read-only report is.
-    if (src != SRC_SERIAL && !sub.isEmpty() && sub != "chip")
+    // `buttons` only reads six input pins and borrows the display for prompts.
+    if (src != SRC_SERIAL && !sub.isEmpty() && sub != "chip" && sub != "buttons")
       return String("ERR diag ") + sub + " is serial-only";
+
+    if (sub == "buttons") return Buttons::diag(arg);
 
     if (sub.isEmpty() || sub == "chip") {
       esp_chip_info_t ci; esp_chip_info(&ci);
@@ -673,7 +677,7 @@ String handle(const String &raw, Source src) {
       return "ERR diag ble on|nosleep";
     }
 
-    return "ERR diag chip|cpu <mhz> [force]|ble on|nosleep|crash";
+    return "ERR diag chip|cpu <mhz> [force]|ble on|nosleep|crash|buttons [start|stop]";
   }
 
   // Reports what a phone would need to find the panel, and toggles the advert.
