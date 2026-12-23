@@ -350,8 +350,45 @@ static void startSta() {
   logHeap("sta");
 }
 
+// Copy scan results (n from scanNetworks/scanComplete) into the cache the setup
+// page lists from. Returns true if the saved network is among them.
+static bool cacheScan(int n) {
+  if (n <= 0) {
+    Serial.printf("[net] scan returned %d\n", n);
+    return false;
+  }
+  g_scanCount = 0;
+  bool found  = false;
+  for (int i = 0; i < n; i++) {
+    const String s = WiFi.SSID(i);
+    if (s.isEmpty()) continue;
+    if (g_scanCount < SCAN_CACHE_MAX) {
+      g_scanSsid[g_scanCount] = s;
+      g_scanRssi[g_scanCount] = WiFi.RSSI(i);
+      g_scanCount++;
+    }
+    if (!g_ssid.isEmpty() && s == g_ssid) found = true;
+  }
+  g_scanAt = millis();
+  Serial.printf("[net] scan found %u network(s)%s\n", (unsigned)g_scanCount,
+                found ? ", saved one is back" : "");
+  return found;
+}
+
 static void startPortal() {
   g_apSsid = "LEDPanel-" + macSuffix();
+
+  // Fill the setup page's network list BEFORE the AP exists. A phone that has
+  // joined this AP before re-joins within a second or two of it appearing, and
+  // scanning is paused while anyone is attached (it would drop them), so a scan
+  // left until later never gets to run and the list stays empty. This one call
+  // blocks for about 2 s, once, on entering the portal; the loop task watchdog
+  // is 10 s. If it fails the periodic scan in portalHunt() still tries.
+  if (g_scanCount == 0) {
+    WiFi.mode(WIFI_STA);
+    cacheScan(WiFi.scanNetworks(false, false));
+    WiFi.scanDelete();
+  }
 
   // AP_STA, not AP: the config page is served while the saved network is still
   // hunted for in the background, so an outage that fixes itself recovers
@@ -380,7 +417,10 @@ static void startPortal() {
 
   g_state      = NET_PORTAL;
   g_stateSince = millis();
-  g_nextScan   = millis() + 2000;
+  // A list is already cached (above) when nothing is saved, so wait a long time
+  // before disturbing the radio again; otherwise look soon.
+  g_nextScan   = millis() + ((g_ssid.isEmpty() && g_scanCount > 0)
+                                 ? PORTAL_LIST_REFRESH_MS : 2000);
   g_scanRunning = false;
 
   Display::setStatusMessage("AP " + g_apSsid);
@@ -409,27 +449,8 @@ static void portalHunt() {
     const int n = WiFi.scanComplete();
     if (n == WIFI_SCAN_RUNNING) return;
     g_scanRunning = false;
-    if (n > 0) {
-      // Cache for the config page, and rejoin if the saved network is back.
-      g_scanCount = 0;
-      bool found  = false;
-      for (int i = 0; i < n; i++) {
-        const String s = WiFi.SSID(i);
-        if (s.isEmpty()) continue;
-        if (g_scanCount < SCAN_CACHE_MAX) {
-          g_scanSsid[g_scanCount] = s;
-          g_scanRssi[g_scanCount] = WiFi.RSSI(i);
-          g_scanCount++;
-        }
-        if (s == g_ssid) found = true;
-      }
-      g_scanAt = millis();
-      Serial.printf("[net] scan found %u network(s)%s\n", (unsigned)g_scanCount,
-                    found ? ", saved one is back" : "");
-      if (found && !g_ssid.isEmpty()) WiFi.begin(g_ssid.c_str(), g_pass.c_str());
-    } else {
-      Serial.printf("[net] scan returned %d\n", n);
-    }
+    // Cache for the config page, and rejoin if the saved network is back.
+    if (cacheScan(n) && !g_ssid.isEmpty()) WiFi.begin(g_ssid.c_str(), g_pass.c_str());
     WiFi.scanDelete();
     // With nothing saved there is nothing to hunt for: the scan only fills the
     // setup page's list. Every scan takes the radio off the AP's channel, which
