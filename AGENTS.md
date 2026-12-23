@@ -174,6 +174,7 @@ which is why it has its own envs (`board2`, `board2ota`):
 | `MAX_DEVICES` | 5 | 5 |
 | `DEFAULT_HW_INDEX` | 0 = `DR0CR0RR0_HW` | 5 = `DR1CR0RR1_HW` (tiles come out rotated 90 degrees otherwise) |
 | hostname | `ledpanel-819b44.local` | `ledpanel-81dc08.local` |
+| `ENABLE_ENCODER` / `ENABLE_SWITCHES` | 1 / 0 (the knob) | 0 / 1 (the six switches) |
 
 **An image built for one must not be OTA'd to the other**: the wrong
 `DEFAULT_HW_INDEX` gives rotated tiles. Always upload with the env that matches the target. The defaults
@@ -255,7 +256,7 @@ Partitions: `min_spiffs.csv` (two 1.875 MB app slots, for OTA). Firmware is abou
 | `esp32dev` | default; builds, and serial-uploads to the spare dev board |
 | `esp32ota` | **normal deploy**: espota to `ledpanel-819b44.local` (the wall panel) |
 | `esp32old` | serial upload to the panel's board (no auto-reset) |
-| `board2` | serial upload to board 2 (COM7), 5 modules, `DR1CR0RR1`, unique hostname |
+| `board2` | serial upload to board 2 (COM7), 5 modules, `DR1CR0RR1`, switches instead of the encoder |
 | `board2ota` | **normal deploy for board 2**: espota to `ledpanel-81dc08.local` |
 
 ### On the owner's Windows PC
@@ -360,7 +361,7 @@ can be attributed:
 5. `Sleep::tick()`
 6. `Ble::tick()`
 7. serial line reader (inline)
-8. `Encoder::tick(); KnobUi::tick();`
+8. `Encoder::tick(); KnobUi::tick(); Switches::tick();` (and the compiled-out `Buttons::tick()`)
 
 Roughly 1,000 iterations per second with the panel attached. **Nothing may block.**
 No `delay()` in a tick. The display scrolls on a 40 ms default step, so a long
@@ -429,6 +430,21 @@ never answered, no banner, CRLF replies.
 ### `blesrv.cpp`
 NimBLE Nordic UART Service; advertises `LEDPanel`. `ble off` stops advertising
 only — it deliberately does not de-initialise the stack.
+
+### `switches.cpp`
+Board 2's six switches as the input device (`ENABLE_SWITCHES`; the wall panel builds
+it as stubs). Debounce and click/long come from `SwDebounce` in `encoder_decode.h`
+(host-tested), so a switch behaves like the knob's push button. Roles `mode` and
+`enter` call `KnobUi::rotate(+-1)` and `click()/longPress()`; `slot1-4` run stored
+command lines through `Cmd::handle` at **network trust** (never serial), chained with
+`;`. Roles and slots persist in NVS namespace `btn`, set with the `btn` command; one
+switch per role. Pins are read with `gpio_get_level()` and set up with
+`gpio_set_direction()`, never `pinMode()` (IO19 is the display's SPI MISO). The
+`btn` status shows per-switch press counts, which is how to tell "no press seen"
+from "press seen, nothing happened" when the board is not on USB. Verified on board 2
+in December 2026: all six switches, press events and their effects (long presses
+were seen working on Sun only). The role layout is a placeholder, and editing the
+slots in the web GUI is not built.
 
 ### `encoder.cpp`, `encoder_decode.h`, `knobui.cpp`
 Pins and ISR; pure decode/debounce logic; and what the events mean. `knobui` has no
@@ -537,6 +553,7 @@ NVS namespaces and keys:
 | `ledpanel` | `ssid pass tz` | `netmgr` |
 | `sleep` | `on start end dim` | `sleepsched` |
 | `knob` | `spd rev` | `encoder` |
+| `btn` | `roles p1-p4 l1-l4` | `switches` |
 | `ota` | `pending tries pendlbl` | `otamgr` |
 
 Rules:

@@ -180,6 +180,8 @@ tz <posix>                      e.g. PDT7 (UTC-7 all year) or EST5EDT,M3.2.0,M11
 wifi status|set <ssid> [pass]|clear|portal
 ble [on|off]                    report, or start/stop advertising
 knob [cw|ccw|click|long|steps|reverse]
+btn [role <switch> <role>|slot <1-4> press|long <cmd>|reset]   board 2's six switches
+bright up|down                  one step brighter / dimmer (what a switch can send)
 icons                           list the icon names
 build                           firmware timestamp + git revision
 status                          the shared spec's one line (see docs/REMOTE-CONTROL.md)
@@ -208,6 +210,20 @@ checks it.
 
 Writes are debounced by two seconds rather than applied per change, and nothing
 at all is written while a firmware update is borrowing the display.
+
+### Front-panel switches (board 2)
+
+Board 2 has six switches with symbols (sun, tree, bicycle wheel, mountains,
+sailboat, waves) instead of a knob. A build chooses its input: the wall panel keeps
+the encoder (`ENABLE_ENCODER 1`, `ENABLE_SWITCHES 0`), and `[env:board2]` in
+`platformio.ini` does the opposite. Each switch has a role: **mode** (press = next
+menu item, long = previous; the same menu as the knob below), **enter** (press =
+click, long = long press), **slot1-4** (press and long press each run a stored
+command, chainable with `;`), or **off**. Set them with `btn`, for example
+`btn role wheel mode` or `btn slot 1 press bright up`; they persist. Slot commands run
+with network permissions, so `reboot` and `wifi ...` cannot be put on a switch.
+Placeholder layout: wheel = mode, mountains = enter, sun = brightness up/down,
+tree = clock / screen toggle, sailboat = stopwatch, waves = timer.
 
 ### Rotary knob
 
