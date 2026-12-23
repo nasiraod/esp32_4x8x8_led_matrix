@@ -56,6 +56,9 @@ static uint8_t     g_role[NSW];
 static String      g_press[4];
 static String      g_long[4];
 static SwDebounce  g_sw[NSW];
+static uint32_t    g_events = 0;          // presses + long presses seen since boot
+static int8_t      g_lastSw = -1;
+static bool        g_lastLong = false;
 
 // ---------------------------------------------------------------------------
 
@@ -122,6 +125,7 @@ static String runChain(const String &chain) {
 
 static void act(uint8_t sw, bool isLong) {
   const uint8_t role = g_role[sw];
+  g_events++; g_lastSw = (int8_t)sw; g_lastLong = isLong;
   Serial.printf("[sw] %s %s -> %s\n", SYMBOL[sw], isLong ? "long" : "press", ROLE_NAME[role]);
   switch (role) {
     case R_MODE:  KnobUi::rotate(isLong ? -1 : +1); return;
@@ -181,7 +185,9 @@ static String word(String &s) {
 }
 
 static String status() {
-  String out = "btn";
+  String out = String("btn events=") + g_events;
+  if (g_lastSw >= 0) out += String(" last=") + SYMBOL[g_lastSw] + (g_lastLong ? "/long" : "/press");
+  out += " |";
   for (uint8_t i = 0; i < NSW; i++) {
     out += ' ';
     out += SYMBOL[i];
