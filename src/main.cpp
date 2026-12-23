@@ -13,6 +13,7 @@
 #include "encoder.h"
 #include "knobui.h"
 #include "buttons.h"
+#include "switches.h"
 
 #define LF "\n"
 
@@ -131,6 +132,7 @@ void setup() {
   Ble::begin();     // Nordic UART; modem sleep is off on rev-0 silicon
   KnobUi::begin();
   Encoder::begin(); // knob pins + interrupts; harmless with nothing wired up
+  Switches::begin(); // board 2's six switches (compiled out unless ENABLE_SWITCHES)
 
   Serial.printf("TCP port %d. Type 'help'.\n", TCP_PORT);
 }
@@ -185,7 +187,7 @@ void loop() {
     }
   }
 
-  stage(8); Encoder::tick(); KnobUi::tick(); Buttons::tick();
+  stage(8); Encoder::tick(); KnobUi::tick(); Switches::tick(); Buttons::tick();
 
   const uint32_t iterUs = micros() - iterStart;
   if (iterUs > worstUs) worstUs = iterUs;

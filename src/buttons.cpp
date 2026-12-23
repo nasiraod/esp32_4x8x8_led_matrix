@@ -65,7 +65,7 @@ String diag(const String &) {
 //   it is read with gpio_get_level() and never reconfigured with pinMode() (which
 //   would detach it from the SPI peripheral).
 static const uint8_t NSW = 6;
-static const uint8_t SW_PIN[NSW]  = {16, 17, 19, 27, 34, 35};
+static const uint8_t SW_PIN[NSW]  = { SW_PIN_LIST };
 static const char   *SW_NAME[NSW] = {"SW1", "SW2", "SW3", "SW4", "SW5", "SW6"};
 
 // The symbols printed on the panel, in the order the test asks for them. PROMPT is

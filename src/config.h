@@ -54,6 +54,21 @@
 #define ENC_PIN_SW      25
 
 // ---------------------------------------------------------------------------
+// The six front-panel switches on board 2 as the way to drive the panel (see
+// switches.h). A build picks its input with these two flags, independently:
+//   wall panel (default)  ENABLE_ENCODER 1  ENABLE_SWITCHES 0
+//   board 2 (platformio.ini [env:board2])  -DENABLE_ENCODER=0 -DENABLE_SWITCHES=1
+// Both on works too (the pins do not overlap). With the switches off, the wall
+// panel never touches IO16/17/19/27/34/35, which are not wired there.
+// SW1..SW6 = sun, tree, bicycle wheel, mountains, sailboat, waves (measured; see
+// AGENTS.md). Idle high, pressed low, 10k pull-ups on the board.
+// ---------------------------------------------------------------------------
+#ifndef ENABLE_SWITCHES
+#define ENABLE_SWITCHES 0
+#endif
+#define SW_PIN_LIST     16, 17, 19, 27, 34, 35
+
+// ---------------------------------------------------------------------------
 // Board 2 switch diagnostics (src/buttons.cpp): `diag buttons` identifies which
 // GPIO each of the six symbol switches is on, and `diag buttons bounce` measures
 // contact bounce. They were used once, to produce the table in AGENTS.md, and are

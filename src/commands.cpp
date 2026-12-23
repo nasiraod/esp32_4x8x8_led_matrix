@@ -10,6 +10,7 @@
 #include "encoder.h"
 #include "knobui.h"
 #include "buttons.h"
+#include "switches.h"
 #include "specparse.h"
 #include <time.h>
 
@@ -146,7 +147,7 @@ static String helpText() {
     "alert <time> [flash <speed-ms>] <msg>|off | flash <speed-ms> <msg>|off | "
     "ble [on|off] | knob [cw|ccw|click|long|steps 1|2|4|reverse on|off] | "
     "scroll on|off|auto | align left|center|right | font normal|narrow | "
-    "speed <ms> | bright <0-15>|floor [<5-100> [hz]] | "
+    "speed <ms> | bright <0-15>|up|down|floor [<5-100> [hz]] | btn [role <switch> <role>|slot <1-4> press|long <cmd>|reset] | "
     "screen [on|off|toggle|off for <duration>|off until <HH:MM>] | sleep [<HH:MM> <HH:MM> [dim]|off] | "
     "flip on|off | mirror on|off | hw <0-7> | "
     "sw start|stop|toggle|reset | timer <5m|90s|MM:SS>|start|stop|reset | "
@@ -476,12 +477,22 @@ String handle(const String &raw, Source src) {
     // Bare = query. It used to fall through to toInt(), which reads "" (and any
     // word) as 0 - a valid level - so asking the brightness blanked the panel.
     if (rest.isEmpty()) return String("bright ") + Display::intensity();
-    if (!isPlainInt(rest)) return "ERR bright 0-15";
+    // Relative steps, for the front-panel switches (a switch cannot say "9").
+    String dir = rest; dir.toLowerCase();
+    if (dir == "up" || dir == "down") {
+      const int nv = (int)Display::intensity() + (dir == "up" ? 1 : -1);
+      Display::setIntensity((uint8_t)(nv < 0 ? 0 : (nv > 15 ? 15 : nv)));
+      return String("OK bright ") + Display::intensity();
+    }
+    if (!isPlainInt(rest)) return "ERR bright 0-15|up|down";
     const long v = rest.toInt();
     if (v > 15) return "ERR bright 0-15";
     Display::setIntensity((uint8_t)v);
     return String("OK bright ") + Display::intensity();
   }
+
+  // Front-panel switch layout (board 2).
+  if (verb == "btn") return Switches::command(rest);
 
   // Countdown timer.
   if (verb == "timer") {
