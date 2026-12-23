@@ -105,7 +105,8 @@ static void handleRoot() {
          "<label>Network</label><select name='ssid'>");
 
   if (g_scanCount == 0) {
-    p += F("<option value=''>-- none found, type it below --</option>");
+    p += g_scanAt ? F("<option value=''>-- none found, type it below --</option>")
+                  : F("<option value=''>-- not scanned yet, type it below --</option>");
   } else {
     for (uint8_t i = 0; i < g_scanCount; i++) {
       p += "<option value='" + htmlEscape(g_scanSsid[i]) + "'";
@@ -394,8 +395,9 @@ static void startPortal() {
 // hunting entirely - they are mid-configuration and a dropped connection is far
 // worse than a delayed reconnect. Hunting resumes as soon as they disconnect.
 static void portalHunt() {
-  if (g_ssid.isEmpty()) return;
-
+  // NOTE: this must run even when no network is saved. It used to return here
+  // when g_ssid was empty, so a fresh board never scanned and the setup page's
+  // network list was always empty - exactly when it is needed most.
 
   if (WiFi.softAPgetStationNum() > 0) {
     if (g_scanRunning) { WiFi.scanDelete(); g_scanRunning = false; }
@@ -422,10 +424,20 @@ static void portalHunt() {
         if (s == g_ssid) found = true;
       }
       g_scanAt = millis();
-      if (found) WiFi.begin(g_ssid.c_str(), g_pass.c_str());
+      Serial.printf("[net] scan found %u network(s)%s\n", (unsigned)g_scanCount,
+                    found ? ", saved one is back" : "");
+      if (found && !g_ssid.isEmpty()) WiFi.begin(g_ssid.c_str(), g_pass.c_str());
+    } else {
+      Serial.printf("[net] scan returned %d\n", n);
     }
     WiFi.scanDelete();
-    g_nextScan = millis() + PORTAL_RESCAN_MS;
+    // With nothing saved there is nothing to hunt for: the scan only fills the
+    // setup page's list. Every scan takes the radio off the AP's channel, which
+    // can make a phone that is just joining fail, so once we have a list refresh
+    // it rarely. With a saved network keep hunting often, and retry quickly if
+    // a scan found nothing.
+    g_nextScan = millis() + ((g_ssid.isEmpty() && g_scanCount > 0)
+                                 ? PORTAL_LIST_REFRESH_MS : PORTAL_RESCAN_MS);
     return;
   }
 

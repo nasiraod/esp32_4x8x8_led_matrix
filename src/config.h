@@ -62,6 +62,7 @@
 #define WIFI_CONNECT_TIMEOUT_MS 30000UL         // spec: 30s to associate
 #define WIFI_DROP_GRACE_MS      30000UL         // let auto-reconnect try first
 #define PORTAL_RESCAN_MS        20000UL         // portal keeps hunting saved SSID
+#define PORTAL_LIST_REFRESH_MS  300000UL        // no saved SSID: refresh the list rarely
 
 #define NVS_NAMESPACE           "ledpanel"
 
